@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Letter Personalizer</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+
+<body>
+    <div class="container">
+        <h1>Letter Personalizer</h1>
+        <form method="post" enctype="multipart/form-data">
+
+            <!-- File Inputs Side by Side -->
+            <div class="file-inputs">
+                <div class="box">
+                    <label for="letter">Generic Letter (.docx or .pdf):</label>
+                    <label class="custom-file-label">
+                        <input type="file" id="letter" name="letter" accept=".docx,.pdf" required>
+                        Upload File
+                    </label>
+                </div>
+
+                <div class="box">
+                    <label for="names">List of Names (Text .txt):</label>
+                    <label class="custom-file-label">
+                        <input type="file" id="names" name="names" accept=".txt" required>
+                        Upload File
+                    </label>
+                </div>
+            </div>
+
+            <!-- Personalization Method -->
+            <div class="box">
+                <label>Personalization Method:</label>
+                <div class="radio-group">
+                    <label>
+                        <input type="radio" id="after_word" name="personalize_method" value="after_word" checked
+                            onchange="toggleInput()">
+                        Insert name after word
+                    </label>
+                    <label>
+                        <input type="radio" id="replace_placeholder" name="personalize_method"
+                            value="replace_placeholder" onchange="toggleInput()">
+                        Replace placeholder
+                    </label>
+                </div>
+            </div>
+
+            <!-- Word / Placeholder Inputs -->
+            <div id="after_word_input" class="box">
+                <label for="word">Word to insert after (e.g., Dear):</label>
+                <input type="text" id="word" name="word" value="Dear" required>
+            </div>
+            <div id="placeholder_input" class="box" style="display:none;">
+                <label for="placeholder">Placeholder to replace (e.g., {name}):</label>
+                <input type="text" id="placeholder" name="placeholder" value="{name}" required>
+            </div>
+
+            <!-- Submit Button -->
+            <button type="submit">Generate PDF</button>
+
+            <!-- Flash Messages -->
+            {% with messages = get_flashed_messages() %}
+            {% if messages %}
+            <ul class="flashes">
+                {% for message in messages %}
+                <li>{{ message }}</li>
+                {% endfor %}
+            </ul>
+            {% endif %}
+            {% endwith %}
+        </form>
+    </div>
+
+    <script>
+        function toggleInput() {
+            var method = document.querySelector('input[name="personalize_method"]:checked').value;
+            document.getElementById('after_word_input').style.display = method === 'after_word' ? '' : 'none';
+            document.getElementById('placeholder_input').style.display = method === 'replace_placeholder' ? '' : 'none';
+        }
+        window.onload = toggleInput;
+    </script>
+</body>
+
+</html>
