@@ -19,8 +19,9 @@ Then the script will generate a `.pdf` file that will contain the letters for ea
 **Server:** Python Script
 
 ## Preview
-<img width="1169" height="849" alt="image" src="https://github.com/user-attachments/assets/6660b30c-f366-4da5-abaa-8651d7e6a729" />
-<img width="1234" height="852" alt="image" src="https://github.com/user-attachments/assets/345469e0-83e7-43cc-9174-062bd684d6f6" />
+<img width="1900" height="882" alt="image" src="https://github.com/user-attachments/assets/6ef241f2-d072-4964-bdde-057e0946b1be" />
+<img width="1901" height="880" alt="image" src="https://github.com/user-attachments/assets/406c21f5-15d9-4ee8-aa0a-6671c9d533c8" />
+
 
 
 ## Run Locally
