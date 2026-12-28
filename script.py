@@ -1,6 +1,6 @@
 import os
 import argparse
-from PyPDF2 import PdfFileReader, PdfFileWriter
+from PyPDF2 import PdfReader, PdfWriter
 from PyPDF2.generic import DecodedStreamObject, EncodedStreamObject
 
 
@@ -34,16 +34,16 @@ def replace_text(content, replacements=dict()):
 
 
 def process_data(object, replacements):
-    data = object.getData()
+    data = object.get_data()
     decoded_data = data.decode('utf-8')
 
     replaced_data = replace_text(decoded_data, replacements)
 
     encoded_data = replaced_data.encode('utf-8')
-    if object.decodedSelf is not None:
-        object.decodedSelf.setData(encoded_data)
+    if getattr(object, 'decoded_self', None) is not None:
+        object.decoded_self.set_data(encoded_data)
     else:
-        object.setData(encoded_data)
+        object.set_data(encoded_data)
 
 
 if __name__ == "__main__":
@@ -58,23 +58,21 @@ if __name__ == "__main__":
     # Provide replacements list that you need here
     replacements = {'PDF': 'DOC'}
 
-    pdf = PdfFileReader(in_file)
-    writer = PdfFileWriter()
+    reader = PdfReader(in_file)
+    writer = PdfWriter()
 
-    for page_number in range(0, pdf.getNumPages()):
+    for page in reader.pages:
+        contents = page.get_contents()
 
-        page = pdf.getPage(page_number)
-        contents = page.getContents()
-
-        if isinstance(contents, DecodedStreamObject) or isinstance(contents, EncodedStreamObject):
+        if isinstance(contents, (DecodedStreamObject, EncodedStreamObject)):
             process_data(contents, replacements)
-        elif len(contents) > 0:
+        elif contents is not None and len(contents) > 0:
             for obj in contents:
-                if isinstance(obj, DecodedStreamObject) or isinstance(obj, EncodedStreamObject):
-                    streamObj = obj.getObject()
+                if isinstance(obj, (DecodedStreamObject, EncodedStreamObject)):
+                    streamObj = obj.get_object()
                     process_data(streamObj, replacements)
 
-        writer.addPage(page)
+        writer.add_page(page)
 
     with open(filename_base + ".result.pdf", 'wb') as out_file:
         writer.write(out_file)

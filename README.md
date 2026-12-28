@@ -43,7 +43,7 @@ Go to the project directory
 Install dependencies
 
 ```bash
-  pip install flask docx fpdf tempfile argparse PyPDF2
+  pip install -r requirements.txt
 ```
 
 Start the server
