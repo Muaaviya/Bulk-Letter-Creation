@@ -1,5 +1,6 @@
 import io
 import unittest
+import zipfile
 
 import pdfplumber
 from docx import Document
@@ -31,13 +32,14 @@ def make_pdf(text):
     return io.BytesIO(pdf.output(dest='S').encode('latin1'))
 
 
-def post_letter(client, letter, names, method='after_word', word='Dear', placeholder='{name}', filename='letter.docx'):
+def post_letter(client, letter, names, method='after_word', word='Dear', placeholder='{name}', filename='letter.docx', output_format='pdf'):
     return client.post(
         '/',
         data={
             'letter': (letter, filename),
             'names': (io.BytesIO(names.encode('utf-8')), 'names.txt'),
             'personalize_method': method,
+            'output_format': output_format,
             'word': word,
             'placeholder': placeholder,
         },
@@ -171,6 +173,93 @@ class AppTests(unittest.TestCase):
         self.assertEqual(page.status_code, 302)
         response = self.client.get(page.headers['Location'])
         self.assertIn(b'was not found in the letter template', response.data)
+
+    def test_docx_output_preserves_formatting(self):
+        doc = Document()
+        p = doc.add_paragraph()
+        bold = p.add_run('Dear ')
+        bold.bold = True
+        italic = p.add_run('{name},')
+        italic.italic = True
+        doc.add_paragraph('Body text')
+        doc.sections[0].header.paragraphs[0].text = 'Ref {name}'
+        buf = io.BytesIO()
+        doc.save(buf)
+        buf.seek(0)
+
+        response = post_letter(
+            self.client,
+            buf,
+            'Asha\nRavi\n',
+            method='replace_placeholder',
+            output_format='docx',
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.mimetype, 'application/zip')
+        archive = zipfile.ZipFile(io.BytesIO(response.data))
+        self.assertEqual(archive.namelist(), ['001_Asha.docx', '002_Ravi.docx'])
+
+        out = Document(io.BytesIO(archive.read('001_Asha.docx')))
+        first = out.paragraphs[0]
+        self.assertEqual(first.text, 'Dear Asha,')
+        self.assertTrue(first.runs[0].bold)
+        self.assertTrue(first.runs[1].italic)
+        self.assertEqual(out.paragraphs[1].text, 'Body text')
+        self.assertEqual(out.sections[0].header.paragraphs[0].text, 'Ref Asha')
+
+    def test_docx_output_replaces_placeholder_split_across_runs(self):
+        doc = Document()
+        p = doc.add_paragraph()
+        p.add_run('Dear {')
+        italic = p.add_run('name},')
+        italic.italic = True
+        buf = io.BytesIO()
+        doc.save(buf)
+        buf.seek(0)
+
+        response = post_letter(
+            self.client,
+            buf,
+            'Asha\n',
+            method='replace_placeholder',
+            output_format='docx',
+        )
+        self.assertEqual(response.status_code, 200)
+        archive = zipfile.ZipFile(io.BytesIO(response.data))
+        out = Document(io.BytesIO(archive.read('001_Asha.docx')))
+        self.assertEqual(out.paragraphs[0].text, 'Dear Asha,')
+        last_run = out.paragraphs[0].runs[-1]
+        self.assertEqual(last_run.text, ',')
+        self.assertTrue(last_run.italic)
+
+    def test_docx_output_preserves_formatting_for_after_word(self):
+        doc = Document()
+        p = doc.add_paragraph()
+        run = p.add_run('Dear John,')
+        run.bold = True
+        buf = io.BytesIO()
+        doc.save(buf)
+        buf.seek(0)
+
+        response = post_letter(self.client, buf, 'Asha\n', output_format='docx')
+        self.assertEqual(response.status_code, 200)
+        archive = zipfile.ZipFile(io.BytesIO(response.data))
+        out = Document(io.BytesIO(archive.read('001_Asha.docx')))
+        self.assertEqual(out.paragraphs[0].text, 'Dear Asha,')
+        self.assertTrue(out.paragraphs[0].runs[0].bold)
+
+    def test_docx_output_rejects_pdf_template(self):
+        response = post_letter(
+            self.client,
+            make_pdf('Hello {name},'),
+            'Asha\n',
+            method='replace_placeholder',
+            filename='letter.pdf',
+            output_format='docx',
+        )
+        self.assertEqual(response.status_code, 302)
+        page = self.client.get(response.headers['Location'])
+        self.assertIn(b'DOCX output requires a .docx letter template', page.data)
 
     def test_placeholder_not_found_in_template_redirects_with_flash(self):
         page = post_letter(

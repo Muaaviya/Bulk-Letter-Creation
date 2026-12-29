@@ -30,17 +30,18 @@ Open `http://127.0.0.1:5000/`. For debug reloader: `FLASK_DEBUG=1 python app.py`
 3. **Personalization Method**
    - **Insert name after word** (default): text field `Word to insert after` (default `Dear`). Matches case-insensitively on the same line, first occurrence only. An existing recipient token after the word up to `,`, `:`, or end of line is replaced (`Dear John,` → `Dear Asha,`, `Dear John:` → `Dear Asha:`). If nothing follows, the name is inserted with `, ` (`Dear ,` → `Dear Asha,`; `Dear` at line end → `Dear Asha, `).
    - **Replace placeholder**: text field `Placeholder to replace` (default `{name}`). Literal, case-sensitive replacement of every occurrence.
-4. **Generate PDF** — downloads `Personalized_Letters.pdf`.
+4. **Output Format**
+   - **PDF (plain text)** (default): one combined `Personalized_Letters.pdf`; text is re-flowed, original styling/layout lost.
+   - **DOCX (preserves formatting)**: one combined `Personalized_Letters.zip` containing `NNN_<Name>.docx` per recipient, preserving fonts, styles, images, tables, headers, footers, and layout. Requires a `.docx` template; PDF templates are rejected with a flash message.
+5. **Generate** — downloads the chosen output.
 
 ## Input extraction
-- **DOCX**: section headers (when defined), body paragraphs, table cells (in document order after paragraphs), then section footers (when defined). Images and styling are ignored.
+- **DOCX** (used for PDF output and validation): section headers (when defined), body paragraphs, table cells (in document order after paragraphs), then section footers (when defined). Images and styling are ignored for PDF output; DOCX output preserves them.
 - **PDF**: text of each page via `pdfplumber`; layout is flattened to plain text.
 
 ## Output behavior
-- Every recipient starts on a new PDF page.
-- Body text is re-flowed from extracted plain text only (paragraphs joined by newlines) using bundled DejaVu Sans 12 pt (Unicode), 10 mm line height, 20 mm margins, automatic page breaks.
-- Original formatting (fonts, colors, tables, images, page layout) is not preserved.
-- Unicode output covers the glyphs contained in `fonts/DejaVuSans.ttf` (Latin, Greek, Cyrillic, common symbols). CJK, Indic, and Arabic shaping are not supported; add another TTF and adjust `FONT_PATH`/`add_font` for those scripts.
+- **PDF**: every recipient starts on a new PDF page. Body text is re-flowed from extracted plain text only (paragraphs joined by newlines) using bundled DejaVu Sans 12 pt (Unicode), 10 mm line height, 20 mm margins, automatic page breaks. Original formatting (fonts, colors, tables, images, page layout) is not preserved. Unicode output covers the glyphs contained in `fonts/DejaVuSans.ttf` (Latin, Greek, Cyrillic, common symbols); CJK, Indic, and Arabic shaping are not supported.
+- **DOCX**: each recipient gets a full copy of the `.docx` template with only the matched text changed in place (headers, body paragraphs, table cells, footers). Formatting, images, sections, and layout are preserved. Placeholder text split across runs is handled; the replacement inherits the formatting of the run where the match starts. Files are zipped as `NNN_<sanitized name>.docx`; runs inside hyperlinks and text boxes are not processed.
 
 ## Errors
 Invalid submissions flash a message and redirect back to the form (no 500 pages for expected errors):
@@ -50,18 +51,20 @@ Invalid submissions flash a message and redirect back to the form (no 500 pages 
 - Unreadable names encoding / empty names file: `No names found in the names file.` (other `ValueError` text for decode errors)
 - Empty word or placeholder for the selected method: corresponding `... is required.` message
 - Word/placeholder absent from the template: `The word "..." was not found in the letter template.` / `The placeholder "..." was not found in the letter template.`
+- DOCX output with a non-`.docx` template: `DOCX output requires a .docx letter template.`
+- Unknown output format: `Unsupported output format.`
 
-Uploads and output are per-request temporary data; concurrent requests do not overwrite each other's files. The resulting PDF is returned from memory.
+Uploads and output are per-request temporary data; concurrent requests do not overwrite each other's files. The resulting file is returned from memory.
 
 ## Testing
 ```bash
 python -m unittest test_app.py
 ```
-Covers `after_word` (including existing-recipient replacement and punctuation edge cases), `replace_placeholder`, DOCX header/table extraction, PDF templates, Unicode names, missing files, unsupported types, empty names, and missing word/placeholder.
+Covers `after_word` (including existing-recipient replacement and punctuation edge cases), `replace_placeholder`, DOCX header/table extraction, DOCX output preserving formatting/headers and split-run placeholders, PDF templates, Unicode names, missing files, unsupported types, empty names, and missing word/placeholder.
 
 ## Project structure
 ```
-app.py                 Flask app: routes, extraction, personalization, PDF rendering
+app.py                 Flask app: routes, extraction, personalization, PDF/DOCX rendering
 templates/index.html   Upload form + method toggle
 static/style.css       Neubrutalist UI styles
 script.py              Standalone legacy PyPDF2 text-replacement CLI (unused by the app)
