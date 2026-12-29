@@ -1,6 +1,7 @@
 import os
 import re
 import tempfile
+import zipfile
 from io import BytesIO
 
 from docx import Document
@@ -21,6 +22,7 @@ def index():
         letter_file = request.files.get('letter')
         names_file = request.files.get('names')
         personalize_method = request.form.get('personalize_method')
+        output_format = request.form.get('output_format', 'pdf')
         word = request.form.get('word')
         placeholder = request.form.get('placeholder')
         if not letter_file or not letter_file.filename or not names_file or not names_file.filename:
@@ -32,15 +34,22 @@ def index():
             letter_file.save(letter_path)
             names_file.save(names_path)
             try:
-                pdf_bytes = generate_letters(letter_path, names_path, personalize_method, word, placeholder)
+                if output_format == 'docx':
+                    result_bytes = generate_docx_letters(letter_path, names_path, personalize_method, word, placeholder)
+                    mimetype, download_name = 'application/zip', 'Personalized_Letters.zip'
+                elif output_format == 'pdf':
+                    result_bytes = generate_letters(letter_path, names_path, personalize_method, word, placeholder)
+                    mimetype, download_name = 'application/pdf', 'Personalized_Letters.pdf'
+                else:
+                    raise ValueError('Unsupported output format.')
             except (ValueError, ImportError) as e:
                 flash(str(e))
                 return redirect(request.url)
         return send_file(
-            BytesIO(pdf_bytes),
-            mimetype='application/pdf',
+            BytesIO(result_bytes),
+            mimetype=mimetype,
             as_attachment=True,
-            download_name='Personalized_Letters.pdf',
+            download_name=download_name,
         )
     return render_template('index.html')
 
@@ -77,21 +86,26 @@ def extract_letter_text(letter_path):
     raise ValueError('Unsupported file type for letter. Only .docx and .pdf are allowed.')
 
 
-def personalize_after_word(letter_text, name, word):
+def _after_word_pattern(word):
     # Match the word plus the token already on that line (e.g. "Dear John,") up to a comma/colon.
-    pattern = re.compile(
+    return re.compile(
         r'(' + re.escape(word) + r'\b)([ \t]*)([^,\n:]*)([,:]?)',
         re.IGNORECASE,
     )
-    def replacer(match):
-        w, space, existing, punct = match.groups()
-        if existing.strip():
-            return f"{w}{space}{name}{punct}"
-        return f"{w}{space or ' '}{name}{punct or ', '}"
-    return pattern.subn(replacer, letter_text, count=1)
 
 
-def generate_letters(letter_path, names_path, personalize_method, word, placeholder):
+def _after_word_replacement(match, name):
+    w, space, existing, punct = match.groups()
+    if existing.strip():
+        return f"{w}{space}{name}{punct}"
+    return f"{w}{space or ' '}{name}{punct or ', '}"
+
+
+def personalize_after_word(letter_text, name, word):
+    return _after_word_pattern(word).subn(lambda m: _after_word_replacement(m, name), letter_text, count=1)
+
+
+def load_letter_inputs(letter_path, names_path, personalize_method, word, placeholder):
     letter_text = extract_letter_text(letter_path)
     if not letter_text.strip():
         raise ValueError('No text could be extracted from the template. If you uploaded a PDF, it may be a scanned image or use a non-standard format. Try using a different file or a DOCX template.')
@@ -113,6 +127,95 @@ def generate_letters(letter_path, names_path, personalize_method, word, placehol
             raise ValueError('A placeholder to replace is required.')
         if placeholder not in letter_text:
             raise ValueError(f'The placeholder "{placeholder}" was not found in the letter template.')
+    else:
+        raise ValueError('Unsupported personalization method.')
+    return letter_text, names, word
+
+
+def _docx_paragraphs(doc):
+    for section in doc.sections:
+        if not section.header.is_linked_to_previous:
+            yield from section.header.paragraphs
+    yield from doc.paragraphs
+    for table in doc.tables:
+        for row in table.rows:
+            for cell in row.cells:
+                yield from cell.paragraphs
+    for section in doc.sections:
+        if not section.footer.is_linked_to_previous:
+            yield from section.footer.paragraphs
+
+
+def _paragraph_text(paragraph):
+    return ''.join(run.text for run in paragraph.runs)
+
+
+def _replace_span_in_paragraph(paragraph, start, end, replacement):
+    pos = 0
+    inserted = False
+    for run in paragraph.runs:
+        text = run.text
+        run_start = pos
+        run_end = pos + len(text)
+        pos = run_end
+        if run_end <= start or run_start >= end:
+            continue
+        local_start = max(start, run_start) - run_start
+        local_end = min(end, run_end) - run_start
+        if inserted:
+            run.text = text[:local_start] + text[local_end:]
+        else:
+            run.text = text[:local_start] + replacement + text[local_end:]
+            inserted = True
+
+
+def _replace_text_in_paragraph(paragraph, placeholder, name):
+    text = _paragraph_text(paragraph)
+    starts = []
+    idx = text.find(placeholder)
+    while idx != -1:
+        starts.append(idx)
+        idx = text.find(placeholder, idx + len(placeholder))
+    for start in reversed(starts):
+        _replace_span_in_paragraph(paragraph, start, start + len(placeholder), name)
+
+
+def _personalize_docx(doc, personalize_method, word, placeholder, name):
+    if personalize_method == 'replace_placeholder':
+        for paragraph in _docx_paragraphs(doc):
+            _replace_text_in_paragraph(paragraph, placeholder, name)
+    else:
+        pattern = _after_word_pattern(word)
+        for paragraph in _docx_paragraphs(doc):
+            match = pattern.search(_paragraph_text(paragraph))
+            if match:
+                _replace_span_in_paragraph(paragraph, match.start(), match.end(), _after_word_replacement(match, name))
+                break
+
+
+def _safe_docx_name(index, name):
+    safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', name).strip(' .') or 'letter'
+    return f'{index:03d}_{safe}.docx'
+
+
+def generate_docx_letters(letter_path, names_path, personalize_method, word, placeholder):
+    if os.path.splitext(letter_path)[1].lower() != '.docx':
+        raise ValueError('DOCX output requires a .docx letter template.')
+    _, names, word = load_letter_inputs(letter_path, names_path, personalize_method, word, placeholder)
+
+    output = BytesIO()
+    with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as archive:
+        for index, name in enumerate(names, start=1):
+            doc = Document(letter_path)
+            _personalize_docx(doc, personalize_method, word, placeholder, name)
+            buf = BytesIO()
+            doc.save(buf)
+            archive.writestr(_safe_docx_name(index, name), buf.getvalue())
+    return output.getvalue()
+
+
+def generate_letters(letter_path, names_path, personalize_method, word, placeholder):
+    letter_text, names, word = load_letter_inputs(letter_path, names_path, personalize_method, word, placeholder)
 
     pdf = FPDF()
     margin = 20  # mm
