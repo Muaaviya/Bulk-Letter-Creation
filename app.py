@@ -8,6 +8,8 @@ from fpdf import FPDF
 from flask import Flask, flash, redirect, render_template, request, send_file
 from werkzeug.utils import secure_filename
 
+FONT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fonts', 'DejaVuSans.ttf')
+
 app = Flask(__name__)
 app.secret_key = os.environ.get('SECRET_KEY') or os.urandom(24)
 
@@ -74,6 +76,20 @@ def extract_letter_text(letter_path):
     raise ValueError('Unsupported file type for letter. Only .docx and .pdf are allowed.')
 
 
+def personalize_after_word(letter_text, name, word):
+    # Match the word plus the token already on that line (e.g. "Dear John,") up to a comma/colon.
+    pattern = re.compile(
+        r'(' + re.escape(word) + r'\b)([ \t]*)([^,\n:]*)([,:]?)',
+        re.IGNORECASE,
+    )
+    def replacer(match):
+        w, space, existing, punct = match.groups()
+        if existing.strip():
+            return f"{w}{space}{name}{punct}"
+        return f"{w}{space or ' '}{name}{punct or ', '}"
+    return pattern.subn(replacer, letter_text, count=1)
+
+
 def generate_letters(letter_path, names_path, personalize_method, word, placeholder):
     letter_text = extract_letter_text(letter_path)
     if not letter_text.strip():
@@ -84,27 +100,29 @@ def generate_letters(letter_path, names_path, personalize_method, word, placehol
     if not names:
         raise ValueError('No names found in the names file.')
 
-    if personalize_method == 'after_word' and not (word or '').strip():
-        raise ValueError('A word to insert after is required.')
-    if personalize_method == 'replace_placeholder' and not (placeholder or '').strip():
-        raise ValueError('A placeholder to replace is required.')
+    if personalize_method == 'after_word':
+        word = (word or '').strip()
+        if not word:
+            raise ValueError('A word to insert after is required.')
+        _, count = personalize_after_word(letter_text, 'x', word)
+        if count == 0:
+            raise ValueError(f'The word "{word}" was not found in the letter template.')
+    elif personalize_method == 'replace_placeholder':
+        if not (placeholder or '').strip():
+            raise ValueError('A placeholder to replace is required.')
+        if placeholder not in letter_text:
+            raise ValueError(f'The placeholder "{placeholder}" was not found in the letter template.')
 
     pdf = FPDF()
     margin = 20  # mm
     pdf.set_auto_page_break(auto=True, margin=margin)
-    pdf.set_font('Arial', '', 12)
+    pdf.add_font('DejaVu', '', FONT_PATH, uni=True)
+    pdf.set_font('DejaVu', '', 12)
     for name in names:
         pdf.add_page()
         pdf.set_margins(margin, margin, margin)
         if personalize_method == 'after_word' and word:
-            # Insert name after the specified word (case-insensitive, with or without comma/colon)
-            pattern = re.compile(r'(' + re.escape(word) + r'\s*)([,:]?\s*)', re.IGNORECASE)
-            def replacer(match):
-                w = match.group(1)
-                after = match.group(2)
-                return f"{w}{name}{after if after.strip() else ', '}"
-            result, count = pattern.subn(replacer, letter_text, count=1)
-            personalized = result if count > 0 else letter_text
+            personalized, _ = personalize_after_word(letter_text, name, word)
         elif personalize_method == 'replace_placeholder' and placeholder:
             personalized = letter_text.replace(placeholder, name)
         else:

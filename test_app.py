@@ -5,7 +5,7 @@ import pdfplumber
 from docx import Document
 from fpdf import FPDF
 
-from app import app
+from app import app, personalize_after_word
 
 
 def make_docx(paragraphs, header=None, table=None):
@@ -65,6 +65,38 @@ class AppTests(unittest.TestCase):
         self.assertEqual(len(pages), 2)
         self.assertIn('Dear Asha,', pages[0])
         self.assertIn('Dear Ravi,', pages[1])
+
+    def test_after_word_replaces_existing_recipient(self):
+        response = post_letter(
+            self.client,
+            make_docx(['Dear John,', 'Body text']),
+            'Asha\n',
+        )
+        self.assertEqual(response.status_code, 200)
+        page = self.extract_pdf_text(response)[0]
+        self.assertIn('Dear Asha,', page)
+        self.assertNotIn('John', page)
+
+    def test_after_word_token_edge_cases(self):
+        self.assertEqual(personalize_after_word('Dear John:', 'Asha', 'Dear'), ('Dear Asha:', 1))
+        self.assertEqual(personalize_after_word('Dear,', 'Asha', 'Dear'), ('Dear Asha,', 1))
+        self.assertEqual(personalize_after_word('Dear\nBody', 'Asha', 'Dear'), ('Dear Asha, \nBody', 1))
+        self.assertEqual(personalize_after_word('Dear ,\nBody', 'Asha', 'Dear'), ('Dear Asha,\nBody', 1))
+
+    def test_unicode_names_render(self):
+        names = 'José\nИван\nΑλέξανδρος\n'
+        response = post_letter(
+            self.client,
+            make_docx(['Dear {name},']),
+            names,
+            method='replace_placeholder',
+        )
+        self.assertEqual(response.status_code, 200)
+        pages = self.extract_pdf_text(response)
+        self.assertEqual(len(pages), 3)
+        self.assertIn('José', pages[0])
+        self.assertIn('Иван', pages[1])
+        self.assertIn('Αλέξανδρος', pages[2])
 
     def test_replace_placeholder_includes_docx_header_and_table(self):
         response = post_letter(
@@ -128,6 +160,28 @@ class AppTests(unittest.TestCase):
             word='',
         )
         self.assertEqual(page.status_code, 302)
+
+    def test_word_not_found_in_template_redirects_with_flash(self):
+        page = post_letter(
+            self.client,
+            make_docx(['Hello there']),
+            'Asha\n',
+            word='Dearest',
+        )
+        self.assertEqual(page.status_code, 302)
+        response = self.client.get(page.headers['Location'])
+        self.assertIn(b'was not found in the letter template', response.data)
+
+    def test_placeholder_not_found_in_template_redirects_with_flash(self):
+        page = post_letter(
+            self.client,
+            make_docx(['Hello there']),
+            'Asha\n',
+            method='replace_placeholder',
+        )
+        self.assertEqual(page.status_code, 302)
+        response = self.client.get(page.headers['Location'])
+        self.assertIn(b'was not found in the letter template', response.data)
 
 
 if __name__ == '__main__':
