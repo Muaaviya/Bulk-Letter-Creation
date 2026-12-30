@@ -18,6 +18,12 @@ pip install -r requirements.txt
 
 Set `SECRET_KEY` in production (e.g. Vercel env vars) so flash messages work consistently across instances.
 
+## Limits
+Constants at the top of `app.py` (exceeding any limit flashes an error and returns to the form):
+- Total upload (both files): 10 MB (`MAX_CONTENT_LENGTH`)
+- Recipients: 1000 names (`MAX_NAMES`)
+- PDF letter template: 5 MB (`MAX_PDF_BYTES`) and 50 pages (`MAX_PDF_PAGES`)
+
 ## Running locally
 ```bash
 python app.py
@@ -53,6 +59,10 @@ Invalid submissions flash a message and redirect back to the form (no 500 pages 
 - Word/placeholder absent from the template: `The word "..." was not found in the letter template.` / `The placeholder "..." was not found in the letter template.`
 - DOCX output with a non-`.docx` template: `DOCX output requires a .docx letter template.`
 - Unknown output format: `Unsupported output format.`
+- Upload too large: `Upload too large. Maximum total upload size is 10 MB.`
+- Too many names: `Too many names. Maximum is 1000.`
+- PDF template too large: `The PDF template is too large (maximum 5 MB).`
+- PDF template too many pages: `The PDF template has too many pages (maximum 50).`
 
 Uploads and output are per-request temporary data; concurrent requests do not overwrite each other's files. The resulting file is returned from memory.
 
@@ -60,7 +70,7 @@ Uploads and output are per-request temporary data; concurrent requests do not ov
 ```bash
 python -m unittest test_app.py
 ```
-Covers `after_word` (including existing-recipient replacement and punctuation edge cases), `replace_placeholder`, DOCX header/table extraction, DOCX output preserving formatting/headers and split-run placeholders, PDF templates, Unicode names, missing files, unsupported types, empty names, and missing word/placeholder.
+Covers `after_word` (including existing-recipient replacement and punctuation edge cases), `replace_placeholder`, DOCX header/table extraction, DOCX output preserving formatting/headers and split-run placeholders, PDF templates, Unicode names, missing files, unsupported types, empty names, missing word/placeholder, and upload/name/PDF limits.
 
 ## Project structure
 ```

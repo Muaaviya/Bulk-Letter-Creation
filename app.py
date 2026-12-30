@@ -12,8 +12,26 @@ from werkzeug.utils import secure_filename
 FONT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fonts', 'DejaVuSans.ttf')
 set_global('FPDF_CACHE_MODE', 1)  # don't write .pkl cache next to the font (read-only deploys)
 
+MAX_CONTENT_LENGTH = 10 * 1024 * 1024  # total upload size
+MAX_NAMES = 1000
+MAX_PDF_PAGES = 50
+MAX_PDF_BYTES = 5 * 1024 * 1024  # PDF letter template size
+
+
+def _format_size(num_bytes):
+    return f'{num_bytes / (1024 * 1024):g} MB'
+
+
 app = Flask(__name__)
+app.config['MAX_CONTENT_LENGTH'] = MAX_CONTENT_LENGTH
 app.secret_key = os.environ.get('SECRET_KEY') or os.urandom(24)
+
+
+@app.errorhandler(413)
+def upload_too_large(_error):
+    limit = app.config.get('MAX_CONTENT_LENGTH') or MAX_CONTENT_LENGTH
+    flash(f'Upload too large. Maximum total upload size is {_format_size(limit)}.')
+    return redirect('/')
 
 
 @app.route('/', methods=['GET', 'POST'])
@@ -72,12 +90,16 @@ def extract_letter_text(letter_path):
                 parts.extend(p.text for p in section.footer.paragraphs)
         return '\n'.join(parts)
     if ext == '.pdf':
+        if os.path.getsize(letter_path) > MAX_PDF_BYTES:
+            raise ValueError(f'The PDF template is too large (maximum {_format_size(MAX_PDF_BYTES)}).')
         try:
             import pdfplumber
         except ImportError:
             raise ImportError('Please install pdfplumber: pip install pdfplumber')
         text = ''
         with pdfplumber.open(letter_path) as pdf:
+            if len(pdf.pages) > MAX_PDF_PAGES:
+                raise ValueError(f'The PDF template has too many pages (maximum {MAX_PDF_PAGES}).')
             for page in pdf.pages:
                 page_text = page.extract_text()
                 if page_text:
@@ -110,8 +132,15 @@ def load_letter_inputs(letter_path, names_path, personalize_method, word, placeh
     if not letter_text.strip():
         raise ValueError('No text could be extracted from the template. If you uploaded a PDF, it may be a scanned image or use a non-standard format. Try using a different file or a DOCX template.')
 
+    names = []
     with open(names_path, 'r', encoding='utf-8') as f:
-        names = [line.strip() for line in f if line.strip()]
+        for line in f:
+            name = line.strip()
+            if not name:
+                continue
+            if len(names) >= MAX_NAMES:
+                raise ValueError(f'Too many names. Maximum is {MAX_NAMES}.')
+            names.append(name)
     if not names:
         raise ValueError('No names found in the names file.')
 

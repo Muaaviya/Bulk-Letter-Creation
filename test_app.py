@@ -1,6 +1,7 @@
 import io
 import unittest
 import zipfile
+from unittest.mock import patch
 
 import pdfplumber
 from docx import Document
@@ -24,11 +25,12 @@ def make_docx(paragraphs, header=None, table=None):
     return buf
 
 
-def make_pdf(text):
+def make_pdf(text, pages=1):
     pdf = FPDF()
-    pdf.add_page()
-    pdf.set_font('Arial', '', 12)
-    pdf.multi_cell(0, 10, text)
+    for _ in range(pages):
+        pdf.add_page()
+        pdf.set_font('Arial', '', 12)
+        pdf.multi_cell(0, 10, text)
     return io.BytesIO(pdf.output(dest='S').encode('latin1'))
 
 
@@ -305,6 +307,64 @@ class AppTests(unittest.TestCase):
         self.assertEqual(page.status_code, 302)
         response = self.client.get(page.headers['Location'])
         self.assertIn(b'was not found in the letter template', response.data)
+
+    def test_too_many_names_redirects_with_flash(self):
+        with patch('app.MAX_NAMES', 2):
+            page = post_letter(
+                self.client,
+                make_docx(['Dear ,']),
+                'Asha\nRavi\nMeera\n',
+            )
+        self.assertEqual(page.status_code, 302)
+        response = self.client.get(page.headers['Location'])
+        self.assertIn(b'Too many names. Maximum is 2.', response.data)
+
+    def test_pdf_too_many_pages_redirects_with_flash(self):
+        with patch('app.MAX_PDF_PAGES', 1):
+            page = post_letter(
+                self.client,
+                make_pdf('Hello {name},', pages=2),
+                'Asha\n',
+                method='replace_placeholder',
+                filename='letter.pdf',
+            )
+        self.assertEqual(page.status_code, 302)
+        response = self.client.get(page.headers['Location'])
+        self.assertIn(b'too many pages', response.data)
+
+    def test_pdf_too_large_redirects_with_flash(self):
+        with patch('app.MAX_PDF_BYTES', 10):
+            page = post_letter(
+                self.client,
+                make_pdf('Hello {name},'),
+                'Asha\n',
+                method='replace_placeholder',
+                filename='letter.pdf',
+            )
+        self.assertEqual(page.status_code, 302)
+        response = self.client.get(page.headers['Location'])
+        self.assertIn(b'PDF template is too large', response.data)
+
+    def test_upload_too_large_redirects_with_flash(self):
+        old_limit = app.config['MAX_CONTENT_LENGTH']
+        app.config['MAX_CONTENT_LENGTH'] = 512
+        try:
+            response = self.client.post(
+                '/',
+                data={
+                    'letter': (io.BytesIO(b'x' * 1024), 'letter.docx'),
+                    'names': (io.BytesIO(b'Asha\n'), 'names.txt'),
+                    'personalize_method': 'after_word',
+                    'output_format': 'pdf',
+                    'word': 'Dear',
+                },
+                content_type='multipart/form-data',
+                follow_redirects=True,
+            )
+        finally:
+            app.config['MAX_CONTENT_LENGTH'] = old_limit
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'Upload too large', response.data)
 
 
 if __name__ == '__main__':
