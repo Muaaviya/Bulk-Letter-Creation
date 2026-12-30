@@ -102,7 +102,7 @@ def _after_word_replacement(match, name):
 
 
 def personalize_after_word(letter_text, name, word):
-    return _after_word_pattern(word).subn(lambda m: _after_word_replacement(m, name), letter_text, count=1)
+    return _after_word_pattern(word).subn(lambda m: _after_word_replacement(m, name), letter_text)
 
 
 def load_letter_inputs(letter_path, names_path, personalize_method, word, placeholder):
@@ -187,10 +187,10 @@ def _personalize_docx(doc, personalize_method, word, placeholder, name):
     else:
         pattern = _after_word_pattern(word)
         for paragraph in _docx_paragraphs(doc):
-            match = pattern.search(_paragraph_text(paragraph))
-            if match:
+            text = _paragraph_text(paragraph)
+            matches = list(pattern.finditer(text))
+            for match in reversed(matches):
                 _replace_span_in_paragraph(paragraph, match.start(), match.end(), _after_word_replacement(match, name))
-                break
 
 
 def _safe_docx_name(index, name):

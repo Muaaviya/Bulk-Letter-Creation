@@ -28,7 +28,7 @@ Open `http://127.0.0.1:5000/`. For debug reloader: `FLASK_DEBUG=1 python app.py`
 1. **Generic Letter** — upload `.docx` or `.pdf` (PDF must contain extractable text; scanned images are rejected).
 2. **List of Names** — upload a UTF-8 `.txt`, one name per line. Empty lines are ignored.
 3. **Personalization Method**
-   - **Insert name after word** (default): text field `Word to insert after` (default `Dear`). Matches case-insensitively on the same line, first occurrence only. An existing recipient token after the word up to `,`, `:`, or end of line is replaced (`Dear John,` → `Dear Asha,`, `Dear John:` → `Dear Asha:`). If nothing follows, the name is inserted with `, ` (`Dear ,` → `Dear Asha,`; `Dear` at line end → `Dear Asha, `).
+   - **Insert name after word** (default): text field `Word to insert after` (default `Dear`). Matches case-insensitively on the same line and replaces **all** occurrences. An existing recipient token after the word up to `,`, `:`, or end of line is replaced (`Dear John,` → `Dear Asha,`, `Dear John:` → `Dear Asha:`). If nothing follows, the name is inserted with `, ` (`Dear ,` → `Dear Asha,`; `Dear` at line end → `Dear Asha, `).
    - **Replace placeholder**: text field `Placeholder to replace` (default `{name}`). Literal, case-sensitive replacement of every occurrence.
 4. **Output Format**
    - **PDF (plain text)** (default): one combined `Personalized_Letters.pdf`; text is re-flowed, original styling/layout lost.
