@@ -85,6 +85,40 @@ class AppTests(unittest.TestCase):
         self.assertEqual(personalize_after_word('Dear\nBody', 'Asha', 'Dear'), ('Dear Asha, \nBody', 1))
         self.assertEqual(personalize_after_word('Dear ,\nBody', 'Asha', 'Dear'), ('Dear Asha,\nBody', 1))
 
+    def test_after_word_replaces_all_matches(self):
+        self.assertEqual(
+            personalize_after_word('Dear John, and Dear Jane,', 'Asha', 'Dear'),
+            ('Dear Asha, and Dear Asha,', 2),
+        )
+        response = post_letter(
+            self.client,
+            make_docx(['Dear John,', 'Body', 'Dear Jane,']),
+            'Asha\n',
+        )
+        self.assertEqual(response.status_code, 200)
+        page = self.extract_pdf_text(response)[0]
+        self.assertEqual(page.count('Dear Asha,'), 2)
+        self.assertNotIn('John', page)
+        self.assertNotIn('Jane', page)
+
+    def test_docx_output_replaces_all_after_word_matches(self):
+        doc = Document()
+        doc.add_paragraph('Dear John,')
+        doc.add_paragraph('Body')
+        doc.add_paragraph('Dear Jane,')
+        buf = io.BytesIO()
+        doc.save(buf)
+        buf.seek(0)
+
+        response = post_letter(self.client, buf, 'Asha\n', output_format='docx')
+        self.assertEqual(response.status_code, 200)
+        archive = zipfile.ZipFile(io.BytesIO(response.data))
+        out = Document(io.BytesIO(archive.read('001_Asha.docx')))
+        self.assertEqual(
+            [p.text for p in out.paragraphs],
+            ['Dear Asha,', 'Body', 'Dear Asha,'],
+        )
+
     def test_unicode_names_render(self):
         names = 'José\nИван\nΑλέξανδρος\n'
         response = post_letter(
