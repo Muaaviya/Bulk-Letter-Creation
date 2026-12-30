@@ -39,6 +39,13 @@ Flask web app that generates bulk personalized copies of one letter. Operator up
 - `SECRET_KEY` env var sets Flask `secret_key`; otherwise a random per-process key is generated. Set it in production so flash sessions survive across instances/restarts.
 - `FLASK_DEBUG=1` enables debug mode under `python app.py` (off by default).
 
+## Limits
+Constants at the top of `app.py`; exceedances flash an error and redirect:
+- `MAX_CONTENT_LENGTH = 10 * 1024 * 1024` — Flask `MAX_CONTENT_LENGTH` (total multipart upload); `@app.errorhandler(413)` flashes the size limit.
+- `MAX_NAMES = 1000` — names file read stops and raises once the cap is reached.
+- `MAX_PDF_PAGES = 50` — checked in `extract_letter_text` after opening with pdfplumber.
+- `MAX_PDF_BYTES = 5 * 1024 * 1024` — PDF template file size checked before parsing.
+
 ## Constraints / known rough edges
 - PDF output reflows plain text with `multi_cell`; original DOCX/PDF layout, styling, and images are discarded. Use DOCX output with a `.docx` template to preserve formatting; PDF templates cannot use DOCX output.
 - DOCX output does not process runs inside hyperlinks or text boxes; PDF extraction loses layout across pages; scanned PDFs yield no text and are rejected.
