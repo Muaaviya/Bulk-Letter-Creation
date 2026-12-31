@@ -2,6 +2,7 @@
 .venv/
 venv/
 env/
+.env
 
 # Python cache
 __pycache__/
@@ -25,4 +26,3 @@ Thumbs.db
 *.tmp
 temp/
 tmp/
-fonts/*.pkl
