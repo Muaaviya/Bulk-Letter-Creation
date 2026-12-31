@@ -3,18 +3,19 @@
 Working notes for anyone (human or agent) changing this repo.
 
 ## What it is
-Flask web app that generates a bulk PDF of personalized copies of one letter. Operator uploads a letter template (`.docx` or text-based `.pdf`) and a `.txt` list (one recipient name per line), picks a personalization strategy in the UI, and downloads `Personalized_Letters.pdf` with one page block per name.
+Flask web app that generates a bulk PDF of personalized copies of one letter. Operator uploads a letter template (`.docx` or text-based `.pdf`) and a `.txt` list (one recipient name per line), picks a personalization strategy in the UI, and downloads `Personalized_Letters.pdf` with one page block per name. PDF templates are edited in place with PyMuPDF so their original layout, graphics, and images are preserved; DOCX templates are reflowed as plain text.
 
 ## Stack / runtime
 - Python 3, Flask 3 (`requirements.txt`)
 - `python-docx` — DOCX text extraction (headers, paragraphs, tables, footers)
-- `pdfplumber` — PDF text extraction
-- `fpdf` 1.7.2 — output PDF rendering (Arial 12, 10 mm line height, 20 mm margins)
+- `PyMuPDF` (`fitz`) 1.24.11 — in-place PDF text redaction/replacement preserving page layout
+- `pdfplumber` — PDF text extraction (used by tests/legacy helper)
+- `fpdf` 1.7.2 — output PDF rendering for DOCX templates (Arial 12, 10 mm line height, 20 mm margins)
 - Deploy target: Vercel (`vercel.json` routes all paths to `app.py` with `@vercel/python`)
 - `.venv/` is local only, gitignored
 
 ## Files
-- `app.py` — only entrypoint. `index()` route (`GET`/`POST` `/`) handles upload and download. `extract_letter_text(letter_path)` extracts template text. `generate_letters(letter_path, names_path, personalize_method, word, placeholder)` personalizes and returns PDF bytes.
+- `app.py` — only entrypoint. `index()` route (`GET`/`POST` `/`) handles upload and download. `extract_letter_text(letter_path)` extracts DOCX template text. `generate_letters(...)` reads/validates inputs and dispatches: `.pdf` templates go to `generate_pdf_letters_in_place(...)` (PyMuPDF text replacement on the original pages), `.docx` templates go through the plain-text FPDF reflow path.
 - `templates/index.html` — single form: two file inputs, radio for method (`after_word` default / `replace_placeholder`), conditional word/placeholder text inputs, flash messages.
 - `static/style.css` — neubrutalist styling; file inputs hidden behind `.custom-file-label`.
 - `script.py` — standalone legacy CLI using PyPDF2 to substitute text ops inside a PDF (`-i input.pdf`, hardcoded `PDF`→`DOC`). Not imported by the app.
@@ -26,15 +27,17 @@ Flask web app that generates a bulk PDF of personalized copies of one letter. Op
 ## Request flow
 1. POST `/` requires both files with non-empty filenames; otherwise flash + redirect to same URL.
 2. A fresh `tempfile.TemporaryDirectory()` is created per request; uploads are saved there under `secure_filename`. Output stays in memory (no shared temp output filename).
-3. Letter text extracted: DOCX via header paragraphs, body paragraphs, table cells, footer paragraphs; PDF via `pdfplumber`. Empty text raises `ValueError`. Unsupported extension raises `ValueError`.
-4. Names read UTF-8, stripped, blank lines dropped. Empty list raises `ValueError`.
-5. Method inputs validated: `after_word` needs non-empty `word`, `replace_placeholder` needs non-empty `placeholder`.
-6. Per name, new PDF page:
+3. Names read UTF-8, stripped, blank lines dropped. Empty list raises `ValueError`. Method inputs validated: `after_word` needs non-empty `word` (stripped), `replace_placeholder` needs non-empty `placeholder`. Unsupported extensions raise `ValueError`.
+4. **DOCX template path**: text extracted via headers, body paragraphs, table cells, footers (`extract_letter_text`); empty text raises `ValueError`. Per name a new PDF page is built with FPDF:
    - `after_word`: case-insensitive regex `word` + optional `,`/`:`, first match only; inserts `name` after word (adds `, ` when no existing separator). No match → name silently not inserted.
    - `replace_placeholder`: literal `str.replace` of placeholder.
-   - fallback: unmodified text.
-7. PDF bytes returned from `generate_letters` via `pdf.output(dest='S')` (latin-1), sent as attachment `Personalized_Letters.pdf` from `BytesIO`.
-8. `(ValueError, ImportError)` from generation is flashed and redirected back to the form.
+5. **PDF template path** (`generate_pdf_letters_in_place`): rejects PDFs with no extractable text. Per name, reopens the original PDF with PyMuPDF and:
+   - `replace_placeholder`: finds all literal occurrences per line via `rawdict` char positions, redacts the placeholder (plus adjacent sentence punctuation), and redraws `name` + punctuation at the original origin using the matched span's size/color and a base-14 Times/Helvetica/Courier alias (bold/italic preserved). Font size shrinks to fit available width before following text.
+   - `after_word`: case-insensitive word-boundary first match; replaces an existing token after the word up to `,`/`:` (redrawing punctuation after the name), or inserts the name after the word when no token exists (preserving existing spacing/punctuation).
+   - Only matched text is redacted (`images=PDF_REDACT_IMAGE_NONE`, `graphics=PDF_REDACT_LINE_ART_NONE`), so images, vector graphics, page size, and untouched text stay in place. Missing placeholder/word raises `ValueError`.
+   - Each personalized copy's pages are appended to the output document with `insert_pdf`.
+6. Output bytes are sent as attachment `Personalized_Letters.pdf` from `BytesIO`.
+7. `(ValueError, ImportError)` from generation is flashed and redirected back to the form.
 
 ## Configuration
 - `SECRET_KEY` env var sets Flask `secret_key`; otherwise a random per-process key is generated. Set it in production (`vercel env add SECRET_KEY production`) so flash sessions survive across instances/restarts.
@@ -43,10 +46,9 @@ Flask web app that generates a bulk PDF of personalized copies of one letter. Op
 - CI: `.github/workflows/tests.yml` runs `test_app.py` on Python 3.11 for pushes to `development`/`main` and PRs.
 
 ## Constraints / known rough edges
-- Output text is plain paragraphs reflowed with `multi_cell`; original DOCX/PDF layout, styling, and images are discarded.
-- PDF extraction loses layout across pages; scanned PDFs yield no text and are rejected.
-- FPDF 1.7 core fonts are latin-1; names/text outside latin-1 will fail encoding.
-- Only first occurrence of `word` is personalized per letter; no match leaves text unchanged.
+- DOCX output is plain paragraphs reflowed with `multi_cell`; original DOCX layout/styling is discarded.
+- PDF templates keep layout/graphics/images, but custom fonts are approximated by base-14 Times/Helvetica/Courier aliases (matching size/color/bold/italic), and base-14 encoding is latin-1-limited. Placeholder/word matches are single-line only; rotated pages and complex text shaping are not special-cased; scanned PDFs are rejected.
+- DOCX `after_word`: only the first occurrence is personalized; no match leaves text unchanged. PDF `after_word`: first match only, missing match now errors.
 - `script.py` is legacy and untouched by tests; its BT/ET line-based replacement only matches uncompressed single-command lines (fpdf output is unaffected).
 - DOCX table cells are appended after body paragraphs and merged cells may repeat text; headers/footers only included when defined (not inherited).
 

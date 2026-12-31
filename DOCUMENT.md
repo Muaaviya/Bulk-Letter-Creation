@@ -1,10 +1,10 @@
 # Bulk Letter Creator — Documentation
 
 ## Overview
-Generates a single PDF containing one personalized copy of a letter per recipient. The letter body stays the same; only the recipient name is inserted, either after a keyword (`Dear`) or by replacing a placeholder (`{name}`).
+Generates a single PDF containing one personalized copy of a letter per recipient. The letter body stays the same; only the recipient name is inserted, either after a keyword (`Dear`) or by replacing a placeholder (`{name}`). PDF templates are edited in place with PyMuPDF so original layout, images, and graphics are preserved; DOCX templates are reflowed as plain text.
 
 ## Requirements
-Python 3 with the packages in `requirements.txt`:
+Python 3 with the packages in `requirements.txt` (includes `PyMuPDF` for in-place PDF edits):
 
 ```bash
 pip install -r requirements.txt
@@ -40,16 +40,18 @@ Open `http://127.0.0.1:5000/`. For debug reloader: `FLASK_DEBUG=1 python app.py`
    - **Replace placeholder**: text field `Placeholder to replace` (default `{name}`). Literal, case-sensitive replacement of every occurrence.
 4. **Generate PDF** — downloads `Personalized_Letters.pdf`.
 
-## Input extraction
-- **DOCX**: section headers (when defined), body paragraphs, table cells (in document order after paragraphs), then section footers (when defined). Images and styling are ignored.
-- **PDF**: text of each page via `pdfplumber`; layout is flattened to plain text.
+## Input handling
+- **DOCX**: section headers (when defined), body paragraphs, table cells (in document order after paragraphs), then section footers (when defined). Images and styling are ignored; output is reflowed plain text.
+- **PDF**: edited in place with PyMuPDF (`fitz`); original pages, layout, images, and vector graphics are preserved. Only matched text is redacted and redrawn.
 
 ## Output behavior
-- Every recipient starts on a new PDF page.
-- Body text is re-flowed from extracted plain text only (paragraphs joined by newlines) using a built-in Arial 12 font, 10 mm line height, 20 mm margins, automatic page breaks.
-- Original formatting (fonts, colors, tables, images, page layout) is not preserved.
-- If the keyword is absent, the page still renders with the unmodified letter text.
-- Text must be latin-1 representable (FPDF 1.7 core font limitation).
+- **PDF templates**: each recipient gets a copy of the original PDF pages with only the matched text replaced in place.
+  - Placeholder mode replaces every occurrence (plus adjacent `,;:.!?` punctuation, redrawn after the name). `after_word` replaces the existing recipient token after the keyword if present (e.g. `Dear John,` → `Dear Asha,`), or inserts the name when no token exists (`Dear ,` → `Dear Asha,`).
+  - Matched text keeps its original position, size, and color; font family is mapped to a base-14 alias (Times/Helvetica/Courier, bold/italic detected). Font size shrinks if the new name would run into following text on the line.
+  - Images, vector graphics, page dimensions, and untouched text remain intact. Missing placeholder/word in a PDF template flashes an error and redirects.
+  - Base-14 fonts are latin-1-limited; custom font faces and rotated/complex text are not exactly reproduced. Placeholder/word matches must be within one line.
+- **DOCX templates**: every recipient starts on a new PDF page; body text is re-flowed from extracted plain text (paragraphs joined by newlines) using built-in Arial 12, 10 mm line height, 20 mm margins, automatic page breaks. Original formatting is not preserved; if the keyword is absent, the unmodified letter text is rendered.
+- Text must be latin-1 representable (FPDF 1.7 core font limitation on DOCX path; PyMuPDF base-14 on PDF path).
 
 ## Errors
 Invalid submissions flash a message and redirect back to the form (no 500 pages for expected errors):
@@ -58,6 +60,7 @@ Invalid submissions flash a message and redirect back to the form (no 500 pages 
 - Empty/unreadable template text: `No text could be extracted from the template...`
 - Unreadable names encoding / empty names file: `No names found in the names file.` (other `ValueError` text for decode errors)
 - Empty word or placeholder for the selected method: corresponding `... is required.` message
+- Missing word/placeholder in a PDF template: `The word "..." was not found in the PDF template.` / `The placeholder "..." was not found in the PDF template.`
 
 Uploads and output are per-request temporary data; concurrent requests do not overwrite each other's files. The resulting PDF is returned from memory.
 
@@ -65,7 +68,7 @@ Uploads and output are per-request temporary data; concurrent requests do not ov
 ```bash
 python -m unittest test_app.py
 ```
-Covers `after_word`, `replace_placeholder`, DOCX header/table extraction, PDF templates, missing files, unsupported types, empty names, and missing word.
+Covers `after_word`, `replace_placeholder`, DOCX header/table extraction, in-place PDF layout/style/drawing preservation, multi-page/multi-recipient PDF copying, repeated placeholder replacement, long-name fitting, missing PDF word/placeholder errors, missing files, unsupported types, empty names, and missing word.
 
 GitHub Actions runs the suite on pushes to `development`/`main` and on pull requests (`.github/workflows/tests.yml`).
 
@@ -76,7 +79,7 @@ templates/index.html   Upload form + method toggle
 static/style.css       Neubrutalist UI styles
 script.py              Standalone legacy PyPDF2 text-replacement CLI (unused by the app)
 test_app.py            Unittest suite (Flask test client + pdfplumber assertions)
-requirements.txt       Python dependencies
+requirements.txt       Python dependencies (including PyMuPDF)
 vercel.json            Vercel Python build + catch-all route
 CONTEXT.md             Architecture/constraints notes for maintainers
 DOCUMENT.md            This document

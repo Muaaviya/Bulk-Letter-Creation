@@ -1,6 +1,7 @@
 import io
 import unittest
 
+import fitz
 import pdfplumber
 from docx import Document
 from fpdf import FPDF
@@ -29,6 +30,29 @@ def make_pdf(text):
     pdf.set_font('Arial', '', 12)
     pdf.multi_cell(0, 10, text)
     return io.BytesIO(pdf.output(dest='S').encode('latin1'))
+
+
+def make_layout_pdf(text='Dear {name},', body='Body text stays put.', pages=1, extra=None):
+    doc = fitz.open()
+    for _ in range(pages):
+        page = doc.new_page(width=595, height=842)
+        page.draw_rect(fitz.Rect(50, 75, 380, 115), color=(0, 0.4, 0), fill=(0.9, 1, 0.9))
+        page.insert_text((72, 100), text, fontname='times-roman', fontsize=14, color=(0.8, 0, 0))
+        page.insert_text((72, 130), body, fontname='helv', fontsize=11)
+        if extra:
+            page.insert_text((72, 160), extra, fontname='helv', fontsize=11)
+    data = doc.tobytes()
+    doc.close()
+    return io.BytesIO(data)
+
+
+def find_span(page, needle):
+    for block in page.get_text('dict')['blocks']:
+        for line in block.get('lines', []):
+            for span in line.get('spans', []):
+                if needle in span['text']:
+                    return span
+    return None
 
 
 def post_letter(client, letter, names, method='after_word', word='Dear', placeholder='{name}', filename='letter.docx'):
@@ -89,6 +113,124 @@ class AppTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertIn('Hello Asha,', self.extract_pdf_text(response)[0])
+
+    def test_pdf_inplace_preserves_layout_and_style(self):
+        response = post_letter(
+            self.client,
+            make_layout_pdf(),
+            'Asha\n',
+            method='replace_placeholder',
+            filename='letter.pdf',
+        )
+        self.assertEqual(response.status_code, 200)
+        template = fitz.open(stream=make_layout_pdf().getvalue(), filetype='pdf')
+        out = fitz.open(stream=response.data, filetype='pdf')
+        self.assertEqual(len(out), 1)
+        page = out[0]
+        self.assertEqual(page.rect, fitz.Rect(0, 0, 595, 842))
+        text = page.get_text('text', sort=True)
+        self.assertIn('Dear Asha,', text)
+        self.assertNotIn('{name}', text)
+        self.assertIn('Body text stays put.', text)
+        self.assertEqual(find_span(page, 'Body text')['bbox'], find_span(template[0], 'Body text')['bbox'])
+        self.assertEqual(len(page.get_drawings()), len(template[0].get_drawings()))
+        self.assertGreaterEqual(len(page.get_drawings()), 1)
+        asha_span = find_span(page, 'Asha')
+        self.assertIsNotNone(asha_span)
+        self.assertEqual(asha_span['size'], 14.0)
+        self.assertEqual(asha_span['color'], 13369344)
+
+    def test_pdf_inplace_personalizes_each_recipient_and_page(self):
+        response = post_letter(
+            self.client,
+            make_layout_pdf(pages=2),
+            'Asha\nRavi\n',
+            method='replace_placeholder',
+            filename='letter.pdf',
+        )
+        self.assertEqual(response.status_code, 200)
+        out = fitz.open(stream=response.data, filetype='pdf')
+        self.assertEqual(len(out), 4)
+        self.assertIn('Dear Asha,', out[0].get_text('text', sort=True))
+        self.assertIn('Dear Asha,', out[1].get_text('text', sort=True))
+        self.assertIn('Dear Ravi,', out[2].get_text('text', sort=True))
+        self.assertIn('Dear Ravi,', out[3].get_text('text', sort=True))
+        self.assertIn('Body text stays put.', out[3].get_text('text', sort=True))
+
+    def test_pdf_inplace_fits_long_name_before_following_text(self):
+        response = post_letter(
+            self.client,
+            make_layout_pdf(text='Dear {name}, welcome'),
+            'Alexandra\n',
+            method='replace_placeholder',
+            filename='letter.pdf',
+        )
+        self.assertEqual(response.status_code, 200)
+        out = fitz.open(stream=response.data, filetype='pdf')
+        self.assertIn('Dear Alexandra, welcome', out[0].get_text('text', sort=True))
+
+    def test_pdf_inplace_placeholder_replaces_every_occurrence(self):
+        response = post_letter(
+            self.client,
+            make_layout_pdf(extra='Again {name}!'),
+            'Asha\n',
+            method='replace_placeholder',
+            filename='letter.pdf',
+        )
+        self.assertEqual(response.status_code, 200)
+        out = fitz.open(stream=response.data, filetype='pdf')
+        text = out[0].get_text('text', sort=True)
+        self.assertIn('Dear Asha,', text)
+        self.assertIn('Again Asha!', text)
+
+    def test_pdf_inplace_after_word_replaces_existing_token(self):
+        response = post_letter(
+            self.client,
+            make_layout_pdf(text='Dear John,'),
+            'Asha\n',
+            filename='letter.pdf',
+        )
+        self.assertEqual(response.status_code, 200)
+        out = fitz.open(stream=response.data, filetype='pdf')
+        text = out[0].get_text('text', sort=True)
+        self.assertIn('Dear Asha,', text)
+        self.assertNotIn('John', text)
+        self.assertIn('Body text stays put.', text)
+
+    def test_pdf_inplace_after_word_inserts_when_token_missing(self):
+        response = post_letter(
+            self.client,
+            make_layout_pdf(text='Dear ,'),
+            'Asha\n',
+            filename='letter.pdf',
+        )
+        self.assertEqual(response.status_code, 200)
+        out = fitz.open(stream=response.data, filetype='pdf')
+        self.assertIn('Dear Asha,', out[0].get_text('text', sort=True))
+
+    def test_pdf_inplace_missing_placeholder_redirects_with_flash(self):
+        page = post_letter(
+            self.client,
+            make_layout_pdf(text='No placeholder here'),
+            'Asha\n',
+            method='replace_placeholder',
+            filename='letter.pdf',
+        )
+        self.assertEqual(page.status_code, 302)
+        response = self.client.get(page.headers['Location'])
+        self.assertIn(b'was not found in the PDF template', response.data)
+
+    def test_pdf_inplace_missing_word_redirects_with_flash(self):
+        page = post_letter(
+            self.client,
+            make_layout_pdf(text='Hello there'),
+            'Asha\n',
+            word='Dearest',
+            filename='letter.pdf',
+        )
+        self.assertEqual(page.status_code, 302)
+        response = self.client.get(page.headers['Location'])
+        self.assertIn(b'was not found in the PDF template', response.data)
 
     def test_missing_filename_redirects(self):
         response = self.client.post(
