@@ -19,6 +19,8 @@ Flask web app that generates a bulk PDF of personalized copies of one letter. Op
 - `static/style.css` — neubrutalist styling; file inputs hidden behind `.custom-file-label`.
 - `script.py` — standalone legacy CLI using PyPDF2 to substitute text ops inside a PDF (`-i input.pdf`, hardcoded `PDF`→`DOC`). Not imported by the app.
 - `test_app.py` — unittest suite using Flask test client (`python -m unittest test_app.py`).
+- `.github/workflows/tests.yml` — CI: Python 3.11, installs `requirements.txt`, runs `python -m unittest test_app.py -v` on pushes to `development`/`main` and pull requests.
+- `.env.example` — documented `SECRET_KEY`/`FLASK_DEBUG` variable names (`.env` is gitignored and not auto-loaded).
 - `requirements.txt`, `vercel.json`, `README.md`.
 
 ## Request flow
@@ -35,8 +37,10 @@ Flask web app that generates a bulk PDF of personalized copies of one letter. Op
 8. `(ValueError, ImportError)` from generation is flashed and redirected back to the form.
 
 ## Configuration
-- `SECRET_KEY` env var sets Flask `secret_key`; otherwise a random per-process key is generated. Set it in production so flash sessions survive across instances/restarts.
+- `SECRET_KEY` env var sets Flask `secret_key`; otherwise a random per-process key is generated. Set it in production (`vercel env add SECRET_KEY production`) so flash sessions survive across instances/restarts.
 - `FLASK_DEBUG=1` enables debug mode under `python app.py` (off by default).
+- WSGI: `app.py` exposes `app` at module level; Vercel routes to it directly, no separate `wsgi.py` needed.
+- CI: `.github/workflows/tests.yml` runs `test_app.py` on Python 3.11 for pushes to `development`/`main` and PRs.
 
 ## Constraints / known rough edges
 - Output text is plain paragraphs reflowed with `multi_cell`; original DOCX/PDF layout, styling, and images are discarded.

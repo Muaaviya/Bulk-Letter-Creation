@@ -52,4 +52,38 @@ Start the server
   python app.py
 ```
 
+## Configuration
+
+| Variable | Purpose | Default |
+|----------|---------|---------|
+| `SECRET_KEY` | Flask session signing key for flash messages | random per process |
+| `FLASK_DEBUG` | Set to `1` to enable Flask debug mode under `python app.py` | off |
+
+Generate a secret key:
+
+```bash
+python -c "import secrets; print(secrets.token_hex(32))"
+```
+
+See `.env.example` for the variable names. Set the variables in your shell (they are not auto-loaded from `.env`).
+
+## Testing
+
+```bash
+python -m unittest test_app.py
+```
+
+GitHub Actions runs the same suite on pushes to `development`/`main` and on pull requests (`.github/workflows/tests.yml`).
+
+## Deploying to Vercel
+
+Set `SECRET_KEY` explicitly in the Vercel project so flash sessions survive across instances/restarts:
+
+```bash
+vercel env add SECRET_KEY production
+vercel --prod
+```
+
+`app.py` exposes the Flask `app` object as a module-level WSGI callable and `vercel.json` routes all requests to it, so no separate WSGI entrypoint is needed. Keep `FLASK_DEBUG` unset/`0` in production.
+
 **Thank You.**
