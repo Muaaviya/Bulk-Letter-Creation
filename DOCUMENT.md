@@ -16,7 +16,15 @@ pip install -r requirements.txt
 | `SECRET_KEY` | Flask session signing key for flash messages | random per process |
 | `FLASK_DEBUG` | Set to `1` to run `python app.py` in debug mode | off |
 
-Set `SECRET_KEY` in production (e.g. Vercel env vars) so flash messages work consistently across instances.
+Set `SECRET_KEY` in production so flash messages work consistently across instances. On Vercel:
+
+```bash
+python -c "import secrets; print(secrets.token_hex(32))"
+vercel env add SECRET_KEY production
+vercel --prod
+```
+
+Copy variable names from `.env.example`; a real `.env` is gitignored and not auto-loaded. Keep `FLASK_DEBUG` unset/`0` in production.
 
 ## Running locally
 ```bash
@@ -59,6 +67,8 @@ python -m unittest test_app.py
 ```
 Covers `after_word`, `replace_placeholder`, DOCX header/table extraction, PDF templates, missing files, unsupported types, empty names, and missing word.
 
+GitHub Actions runs the suite on pushes to `development`/`main` and on pull requests (`.github/workflows/tests.yml`).
+
 ## Project structure
 ```
 app.py                 Flask app: routes, extraction, personalization, PDF rendering
@@ -73,7 +83,7 @@ DOCUMENT.md            This document
 ```
 
 ## Deploying
-`vercel.json` builds `app.py` via `@vercel/python` and routes every path to it. Uploads use a per-request temp directory (`tempfile.TemporaryDirectory`), so the deployment must allow writes to the system temp dir; temporary files are deleted after each request.
+`vercel.json` builds `app.py` via `@vercel/python` and routes every path to it. `app.py` exposes the module-level Flask `app` WSGI callable, so no separate `wsgi.py` entrypoint is required. Set `SECRET_KEY` in the Vercel project env vars (see Configuration). Uploads use a per-request temp directory (`tempfile.TemporaryDirectory`), so the deployment must allow writes to the system temp dir; temporary files are deleted after each request. `FLASK_DEBUG` stays off unless explicitly set to `1`.
 
 ## Standalone script (`script.py`)
 Not part of the web flow. Legacy helper that rewrites text inside PDF content streams:
