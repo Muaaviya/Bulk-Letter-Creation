@@ -55,7 +55,8 @@ class AppTests(unittest.TestCase):
         self.client = app.test_client()
 
     def extract_pdf_text(self, response):
-        with pdfplumber.open(io.BytesIO(response.data)) as pdf:
+        data = response.data if hasattr(response, 'data') else response.getvalue()
+        with pdfplumber.open(io.BytesIO(data)) as pdf:
             return [page.extract_text() or '' for page in pdf.pages]
 
     def test_after_word_personalizes_each_page(self):
@@ -283,6 +284,45 @@ class AppTests(unittest.TestCase):
         out = Document(io.BytesIO(archive.read('001_Asha.docx')))
         self.assertEqual(out.paragraphs[0].text, 'Dear Asha,')
         self.assertTrue(out.paragraphs[0].runs[0].bold)
+
+    def test_pdf_zip_outputs_one_file_per_recipient(self):
+        response = post_letter(
+            self.client,
+            make_docx(['Dear {name},', 'Body text']),
+            'Asha\nRavi\n',
+            method='replace_placeholder',
+            output_format='pdf_zip',
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.mimetype, 'application/zip')
+        archive = zipfile.ZipFile(io.BytesIO(response.data))
+        self.assertEqual(archive.namelist(), ['001_Asha.pdf', '002_Ravi.pdf'])
+
+        asha_pages = self.extract_pdf_text(io.BytesIO(archive.read('001_Asha.pdf')))
+        ravi_pages = self.extract_pdf_text(io.BytesIO(archive.read('002_Ravi.pdf')))
+        self.assertEqual(len(asha_pages), 1)
+        self.assertEqual(len(ravi_pages), 1)
+        self.assertIn('Dear Asha,', asha_pages[0])
+        self.assertNotIn('Ravi', asha_pages[0])
+        self.assertIn('Dear Ravi,', ravi_pages[0])
+        self.assertNotIn('Asha', ravi_pages[0])
+
+    def test_pdf_zip_keeps_multipage_letter_ranges_separate(self):
+        long_text = ' '.join(['filler'] * 800)
+        response = post_letter(
+            self.client,
+            make_docx(['Dear John,', long_text]),
+            'Asha\nRavi\n',
+            output_format='pdf_zip',
+        )
+        self.assertEqual(response.status_code, 200)
+        archive = zipfile.ZipFile(io.BytesIO(response.data))
+        asha_pages = self.extract_pdf_text(io.BytesIO(archive.read('001_Asha.pdf')))
+        ravi_pages = self.extract_pdf_text(io.BytesIO(archive.read('002_Ravi.pdf')))
+        self.assertGreater(len(asha_pages), 1)
+        self.assertEqual(len(asha_pages), len(ravi_pages))
+        self.assertIn('Dear Asha,', asha_pages[0])
+        self.assertIn('Dear Ravi,', ravi_pages[0])
 
     def test_docx_output_rejects_pdf_template(self):
         response = post_letter(

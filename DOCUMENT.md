@@ -37,7 +37,8 @@ Open `http://127.0.0.1:5000/`. For debug reloader: `FLASK_DEBUG=1 python app.py`
    - **Insert name after word** (default): text field `Word to insert after` (default `Dear`). Matches case-insensitively on the same line and replaces **all** occurrences. An existing recipient token after the word up to `,`, `:`, or end of line is replaced (`Dear John,` → `Dear Asha,`, `Dear John:` → `Dear Asha:`). If nothing follows, the name is inserted with `, ` (`Dear ,` → `Dear Asha,`; `Dear` at line end → `Dear Asha, `).
    - **Replace placeholder**: text field `Placeholder to replace` (default `{name}`). Literal, case-sensitive replacement of every occurrence.
 4. **Output Format**
-   - **PDF (plain text)** (default): one combined `Personalized_Letters.pdf`; text is re-flowed, original styling/layout lost.
+   - **PDF (combined, plain text)** (default): one combined `Personalized_Letters.pdf`; text is re-flowed, original styling/layout lost.
+   - **PDF (individual files, ZIP, plain text)**: `Personalized_Letters.zip` with one `NNN_<Name>.pdf` per recipient; multi-page letters stay grouped in their recipient's file. Works with `.docx` and `.pdf` templates.
    - **DOCX (preserves formatting)**: one combined `Personalized_Letters.zip` containing `NNN_<Name>.docx` per recipient, preserving fonts, styles, images, tables, headers, footers, and layout. Requires a `.docx` template; PDF templates are rejected with a flash message.
 5. **Generate** — downloads the chosen output.
 
@@ -46,7 +47,7 @@ Open `http://127.0.0.1:5000/`. For debug reloader: `FLASK_DEBUG=1 python app.py`
 - **PDF**: text of each page via `pdfplumber`; layout is flattened to plain text.
 
 ## Output behavior
-- **PDF**: every recipient starts on a new PDF page. Body text is re-flowed from extracted plain text only (paragraphs joined by newlines) using bundled DejaVu Sans 12 pt (Unicode), 10 mm line height, 20 mm margins, automatic page breaks. Original formatting (fonts, colors, tables, images, page layout) is not preserved. Unicode output covers the glyphs contained in `fonts/DejaVuSans.ttf` (Latin, Greek, Cyrillic, common symbols); CJK, Indic, and Arabic shaping are not supported.
+- **PDF**: every recipient starts on a new PDF page. Body text is re-flowed from extracted plain text only (paragraphs joined by newlines) using bundled DejaVu Sans 12 pt (Unicode), 10 mm line height, 20 mm margins, automatic page breaks. Original formatting (fonts, colors, tables, images, page layout) is not preserved. Unicode output covers the glyphs contained in `fonts/DejaVuSans.ttf` (Latin, Greek, Cyrillic, common symbols); CJK, Indic, and Arabic shaping are not supported. PDF ZIP output renders the same combined PDF and splits each recipient's page range into its own file (all pages generated in memory first).
 - **DOCX**: each recipient gets a full copy of the `.docx` template with only the matched text changed in place (headers, body paragraphs, table cells, footers). Formatting, images, sections, and layout are preserved. Placeholder text split across runs is handled; the replacement inherits the formatting of the run where the match starts. Files are zipped as `NNN_<sanitized name>.docx`; runs inside hyperlinks and text boxes are not processed.
 
 ## Errors
@@ -70,7 +71,7 @@ Uploads and output are per-request temporary data; concurrent requests do not ov
 ```bash
 python -m unittest test_app.py
 ```
-Covers `after_word` (including existing-recipient replacement and punctuation edge cases), `replace_placeholder`, DOCX header/table extraction, DOCX output preserving formatting/headers and split-run placeholders, PDF templates, Unicode names, missing files, unsupported types, empty names, missing word/placeholder, and upload/name/PDF limits.
+Covers `after_word` (including existing-recipient replacement and punctuation edge cases), `replace_placeholder`, DOCX header/table extraction, DOCX output preserving formatting/headers and split-run placeholders, PDF ZIP per-recipient files and multi-page ranges, PDF templates, Unicode names, missing files, unsupported types, empty names, missing word/placeholder, and upload/name/PDF limits.
 
 ## Project structure
 ```
