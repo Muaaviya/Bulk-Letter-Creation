@@ -7,6 +7,7 @@ from io import BytesIO
 from docx import Document
 from fpdf import FPDF, set_global
 from flask import Flask, flash, redirect, render_template, request, send_file
+from PyPDF2 import PdfReader, PdfWriter
 from werkzeug.utils import secure_filename
 
 FONT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fonts', 'DejaVuSans.ttf')
@@ -58,6 +59,9 @@ def index():
                 elif output_format == 'pdf':
                     result_bytes = generate_letters(letter_path, names_path, personalize_method, word, placeholder)
                     mimetype, download_name = 'application/pdf', 'Personalized_Letters.pdf'
+                elif output_format == 'pdf_zip':
+                    result_bytes = generate_pdf_letters_zip(letter_path, names_path, personalize_method, word, placeholder)
+                    mimetype, download_name = 'application/zip', 'Personalized_Letters.zip'
                 else:
                     raise ValueError('Unsupported output format.')
             except (ValueError, ImportError) as e:
@@ -222,9 +226,9 @@ def _personalize_docx(doc, personalize_method, word, placeholder, name):
                 _replace_span_in_paragraph(paragraph, match.start(), match.end(), _after_word_replacement(match, name))
 
 
-def _safe_docx_name(index, name):
+def _safe_file_name(index, name, extension):
     safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', name).strip(' .') or 'letter'
-    return f'{index:03d}_{safe}.docx'
+    return f'{index:03d}_{safe}{extension}'
 
 
 def generate_docx_letters(letter_path, names_path, personalize_method, word, placeholder):
@@ -239,30 +243,58 @@ def generate_docx_letters(letter_path, names_path, personalize_method, word, pla
             _personalize_docx(doc, personalize_method, word, placeholder, name)
             buf = BytesIO()
             doc.save(buf)
-            archive.writestr(_safe_docx_name(index, name), buf.getvalue())
+            archive.writestr(_safe_file_name(index, name, '.docx'), buf.getvalue())
     return output.getvalue()
 
 
-def generate_letters(letter_path, names_path, personalize_method, word, placeholder):
-    letter_text, names, word = load_letter_inputs(letter_path, names_path, personalize_method, word, placeholder)
+def _personalize_text(letter_text, personalize_method, word, placeholder, name):
+    if personalize_method == 'after_word':
+        personalized, _ = personalize_after_word(letter_text, name, word)
+        return personalized
+    if personalize_method == 'replace_placeholder':
+        return letter_text.replace(placeholder, name)
+    return letter_text
 
+
+def _render_combined_pdf(letter_text, names, personalize_method, word, placeholder):
     pdf = FPDF()
     margin = 20  # mm
     pdf.set_auto_page_break(auto=True, margin=margin)
     pdf.add_font('DejaVu', '', FONT_PATH, uni=True)
     pdf.set_font('DejaVu', '', 12)
+    page_ranges = []
     for name in names:
+        start_page = pdf.page + 1
         pdf.add_page()
         pdf.set_margins(margin, margin, margin)
-        if personalize_method == 'after_word' and word:
-            personalized, _ = personalize_after_word(letter_text, name, word)
-        elif personalize_method == 'replace_placeholder' and placeholder:
-            personalized = letter_text.replace(placeholder, name)
-        else:
-            personalized = letter_text
+        personalized = _personalize_text(letter_text, personalize_method, word, placeholder, name)
         for line in personalized.split('\n'):
             pdf.multi_cell(0, 10, line)
-    return pdf.output(dest='S').encode('latin1')
+        page_ranges.append((start_page, pdf.page))
+    return pdf.output(dest='S').encode('latin1'), page_ranges
+
+
+def generate_letters(letter_path, names_path, personalize_method, word, placeholder):
+    letter_text, names, word = load_letter_inputs(letter_path, names_path, personalize_method, word, placeholder)
+    pdf_bytes, _ = _render_combined_pdf(letter_text, names, personalize_method, word, placeholder)
+    return pdf_bytes
+
+
+def generate_pdf_letters_zip(letter_path, names_path, personalize_method, word, placeholder):
+    letter_text, names, word = load_letter_inputs(letter_path, names_path, personalize_method, word, placeholder)
+    combined_pdf, page_ranges = _render_combined_pdf(letter_text, names, personalize_method, word, placeholder)
+    reader = PdfReader(BytesIO(combined_pdf))
+
+    output = BytesIO()
+    with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as archive:
+        for index, (name, (start_page, end_page)) in enumerate(zip(names, page_ranges), start=1):
+            writer = PdfWriter()
+            for page_index in range(start_page - 1, end_page):
+                writer.add_page(reader.pages[page_index])
+            buf = BytesIO()
+            writer.write(buf)
+            archive.writestr(_safe_file_name(index, name, '.pdf'), buf.getvalue())
+    return output.getvalue()
 
 
 if __name__ == '__main__':

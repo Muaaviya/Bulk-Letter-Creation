@@ -3,7 +3,7 @@
 Working notes for anyone (human or agent) changing this repo.
 
 ## What it is
-Flask web app that generates bulk personalized copies of one letter. Operator uploads a letter template (`.docx` or text-based `.pdf`) and a `.txt` list (one recipient name per line), picks a personalization strategy and output format in the UI, and downloads either a plain-text `Personalized_Letters.pdf` or a `Personalized_Letters.zip` of format-preserving `.docx` copies (DOCX templates only).
+Flask web app that generates bulk personalized copies of one letter. Operator uploads a letter template (`.docx` or text-based `.pdf`) and a `.txt` list (one recipient name per line), picks a personalization strategy and output format in the UI, and downloads a plain-text combined `Personalized_Letters.pdf`, a ZIP of per-recipient plain-text PDFs, or a ZIP of format-preserving `.docx` copies (DOCX templates only).
 
 ## Stack / runtime
 - Python 3, Flask 3 (`requirements.txt`)
@@ -14,9 +14,9 @@ Flask web app that generates bulk personalized copies of one letter. Operator up
 - `.venv/` is local only, gitignored
 
 ## Files
-- `app.py` — only entrypoint. `index()` route (`GET`/`POST` `/`) handles upload and download. `extract_letter_text(letter_path)` extracts template text. `personalize_after_word(letter_text, name, word)` replaces/inserts the salutation name. `load_letter_inputs(...)` validates inputs and reads names. `generate_letters(...)` returns plain-text PDF bytes; `generate_docx_letters(...)` returns a ZIP of format-preserving `.docx` copies (DOCX templates only).
+- `app.py` — only entrypoint. `index()` route (`GET`/`POST` `/`) handles upload and download. `extract_letter_text(letter_path)` extracts template text. `personalize_after_word(letter_text, name, word)` replaces/inserts the salutation name. `load_letter_inputs(...)` validates inputs and reads names. `generate_letters(...)` returns combined plain-text PDF bytes; `generate_pdf_letters_zip(...)` splits the combined PDF's per-recipient page ranges with PyPDF2 into `NNN_<name>.pdf` ZIP entries; `generate_docx_letters(...)` returns a ZIP of format-preserving `.docx` copies (DOCX templates only).
 - `fonts/DejaVuSans.ttf`, `fonts/LICENSE_DEJAVU` — Unicode font for PDF output.
-- `templates/index.html` — single form: two file inputs, radio for method (`after_word` default / `replace_placeholder`), radio for output format (`pdf` default / `docx`), conditional word/placeholder text inputs, flash messages.
+- `templates/index.html` — single form: two file inputs, radio for method (`after_word` default / `replace_placeholder`), radio for output format (`pdf` default / `pdf_zip` / `docx`), conditional word/placeholder text inputs, flash messages.
 - `static/style.css` — neubrutalist styling; file inputs hidden behind `.custom-file-label`.
 - `script.py` — standalone legacy CLI using PyPDF2 to substitute text ops inside a PDF (`-i input.pdf`, hardcoded `PDF`→`DOC`). Not imported by the app.
 - `test_app.py` — unittest suite using Flask test client (`python -m unittest test_app.py`).
@@ -31,7 +31,8 @@ Flask web app that generates bulk personalized copies of one letter. Operator up
 6. **PDF output** (default): per name, new PDF page with plain-text reflow:
    - `after_word`: case-insensitive match of `word` (word boundary) on the same line, all occurrences replaced. If text already follows `word` before `,`/`:`/newline (e.g. `Dear John,`), that token is replaced with `name` preserving trailing punctuation (`Dear Asha,`). Otherwise `name` is inserted after the word, adding `, ` when no punctuation exists.
    - `replace_placeholder`: literal `str.replace` of placeholder (all occurrences).
-   - PDF bytes returned via `pdf.output(dest='S')` (latin-1), sent as `Personalized_Letters.pdf` from `BytesIO`.
+   - PDF bytes returned via `pdf.output(dest='S')` (latin1), sent as `Personalized_Letters.pdf` from `BytesIO`.
+   - **PDF ZIP output** (`output_format=pdf_zip`): `_render_combined_pdf` also records `(start_page, end_page)` per recipient; `generate_pdf_letters_zip` splits those ranges with PyPDF2 `PdfReader`/`PdfWriter` into `NNN_<sanitized name>.pdf` entries in `Personalized_Letters.zip`. Works for both `.docx` and `.pdf` templates.
 7. **DOCX output** (`output_format=docx`, `.docx` template only): for each name, reopen the template, replace text run-aware in section headers, body paragraphs, table cells, and footers (preserves styles, images, layout, sections), save, and pack into `Personalized_Letters.zip` as `NNN_<sanitized name>.docx`. Placeholder matches may span runs; replacement keeps the first overlapped run's formatting and clears matched text from later runs. `after_word` replaces all matches across all paragraphs (right-to-left per paragraph so spans stay valid).
 8. `(ValueError, ImportError)` from generation is flashed and redirected back to the form.
 
