@@ -6,9 +6,12 @@ from io import BytesIO
 
 import fitz
 from docx import Document
-from fpdf import FPDF
+from fpdf import FPDF, set_global
 from flask import Flask, Response, flash, redirect, render_template, request, send_file
 from werkzeug.utils import secure_filename
+
+FONT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fonts', 'DejaVuSans.ttf')
+set_global('FPDF_CACHE_MODE', 1)  # avoid writing .pkl font caches in read-only deploys
 
 app = Flask(__name__)
 app.secret_key = os.environ.get('SECRET_KEY') or os.urandom(24)
@@ -463,7 +466,8 @@ def generate_letters(letter_path, names_path, personalize_method, word, placehol
     pdf = FPDF()
     margin = 20  # mm
     pdf.set_auto_page_break(auto=True, margin=margin)
-    pdf.set_font('Arial', '', 12)
+    pdf.add_font('DejaVu', '', FONT_PATH, uni=True)
+    pdf.set_font('DejaVu', '', 12)
     for name in names:
         pdf.add_page()
         pdf.set_margins(margin, margin, margin)

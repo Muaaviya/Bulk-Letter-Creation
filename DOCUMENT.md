@@ -38,7 +38,7 @@ Open `http://127.0.0.1:5000/`. For debug reloader: `FLASK_DEBUG=1 python app.py`
 3. **Personalization Method**
    - **Insert name after word** (default): text field `Word to insert after` (default `Dear`). Matches case-insensitively, first occurrence only, with or without a trailing `,` or `:`. If the word has no following punctuation the app appends `, `. Example: `Dear ,` with name `Asha` → `Dear Asha,`.
    - **Replace placeholder**: text field `Placeholder to replace` (default `{name}`). Literal, case-sensitive replacement of every occurrence.
-4. **Preview First Page** — optional. Validates the form, renders the first recipient's first output page as a PNG in the page (no download), and shows generation errors inline. Useful for checking the keyword/placeholder and layout before generating all recipients.
+4. **Preview First Page** — optional. Validates the form, renders the first recipient's first output page as a PNG in the page (no download), and shows generation errors inline. Useful for checking the keyword/placeholder and layout before generating all recipients. On desktop (viewport ≥ 1280px) the form slides left and the preview panel appears to its right; on mobile/tablet it appears below the form.
 5. **Generate PDF** — downloads `Personalized_Letters.pdf`.
 
 ## Input handling
@@ -53,8 +53,7 @@ Open `http://127.0.0.1:5000/`. For debug reloader: `FLASK_DEBUG=1 python app.py`
   - Images, vector graphics, page dimensions, and untouched text remain intact. Missing placeholder/word in a PDF template flashes an error and redirects.
   - Custom font faces are not reproduced exactly; rotated pages are not specially handled. Placeholder/word matches must be within one line.
   - Rendering of complex scripts is correct, but copied/searched text for shaped scripts may return glyph forms or `(cid:...)` tokens (e.g. Arabic/Devanagari/Tamil/Thai); rare glyphs outside MuPDF's fallback fonts render blank.
-- **DOCX templates**: every recipient starts on a new PDF page; body text is re-flowed from extracted plain text (paragraphs joined by newlines) using built-in Arial 12, 10 mm line height, 20 mm margins, automatic page breaks. Original formatting is not preserved; if the keyword is absent, the unmodified letter text is rendered.
-- DOCX-path text must be latin-1 representable (FPDF 1.7 core font limitation); PDF templates support Unicode names.
+- **DOCX templates**: every recipient starts on a new PDF page; body text is re-flowed from extracted plain text (paragraphs joined by newlines) using bundled DejaVu Sans 12, 10 mm line height, 20 mm margins, automatic page breaks. Original formatting is not preserved; if the keyword is absent, the unmodified letter text is rendered. DejaVu Sans supports Unicode text (curly quotes, dashes, accented and Cyrillic/Greek names).
 
 ## Errors
 Invalid submissions flash a message and redirect back to the form (no 500 pages for expected errors):
@@ -72,7 +71,7 @@ Uploads and output are per-request temporary data; concurrent requests do not ov
 ```bash
 python -m unittest test_app.py
 ```
-Covers `after_word`, `replace_placeholder`, DOCX header/table extraction, in-place PDF layout/style/drawing preservation, multi-page/multi-recipient PDF copying, repeated placeholder replacement, long-name fitting, Unicode names and fallback fonts (Cyrillic, Greek, CJK, Arabic, Hebrew, Devanagari, Tamil, Thai), first-page preview PNG for first recipient/template types, preview validation errors, preview UI controls, missing PDF word/placeholder errors, missing files, unsupported types, empty names, and missing word.
+Covers `after_word`, `replace_placeholder`, DOCX header/table extraction, in-place PDF layout/style/drawing preservation, multi-page/multi-recipient PDF copying, repeated placeholder replacement, long-name fitting, Unicode names and fallback fonts (Cyrillic, Greek, CJK, Arabic, Hebrew, Devanagari, Tamil, Thai), Unicode DOCX text and names, first-page preview PNG for first recipient/template types, preview validation errors, preview UI controls, missing PDF word/placeholder errors, missing files, unsupported types, empty names, and missing word.
 
 GitHub Actions runs the suite on pushes to `development`/`main` and on pull requests (`.github/workflows/tests.yml`).
 

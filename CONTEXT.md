@@ -10,14 +10,14 @@ Flask web app that generates a bulk PDF of personalized copies of one letter. Op
 - `python-docx` — DOCX text extraction (headers, paragraphs, tables, footers)
 - `PyMuPDF` (`fitz`) 1.24.11 — in-place PDF text redaction/replacement preserving page layout; `insert_htmlbox` supplies Unicode shaping and built-in Noto/Droid fallback fonts for non-Latin names
 - `pdfplumber` — PDF text extraction (used by tests/legacy helper)
-- `fpdf` 1.7.2 — output PDF rendering for DOCX templates (Arial 12, 10 mm line height, 20 mm margins)
+- `fpdf` 1.7.2 — output PDF rendering for DOCX templates (bundled DejaVu Sans 12 via `fonts/DejaVuSans.ttf`, 10 mm line height, 20 mm margins; `FPDF_CACHE_MODE=1`)
 - Deploy target: Vercel (`vercel.json` routes all paths to `app.py` with `@vercel/python`)
 - `.venv/` is local only, gitignored
 
 ## Files
 - `app.py` — only entrypoint. `index()` route (`GET`/`POST` `/`) handles upload and download. `preview()` route (`POST /preview`) returns a PNG of page 1 for the first recipient. `extract_letter_text(letter_path)` extracts DOCX template text. `generate_letters(...)` reads/validates inputs and dispatches: `.pdf` templates go to `generate_pdf_letters_in_place(...)` (PyMuPDF text replacement on the original pages), `.docx` templates go through the plain-text FPDF reflow path. `_read_first_name` reads the first non-empty name; `render_preview_png` renders page 0 with PyMuPDF at 120 dpi.
-- `templates/index.html` — single form: two file inputs, radio for method (`after_word` default / `replace_placeholder`), conditional word/placeholder text inputs, Preview First Page + Generate buttons, inline preview container, flash messages. Inline JS fetches `/preview` with `FormData`, displays the returned PNG via an object URL, and shows errors inline.
-- `static/style.css` — neubrutalist styling; file inputs hidden behind `.custom-file-label`.
+- `templates/index.html` — `.layout` wrapper with the main `.container` form and sibling preview `aside`: two file inputs, radio for method (`after_word` default / `replace_placeholder`), conditional word/placeholder text inputs, Preview First Page + Generate buttons, flash messages. Inline JS fetches `/preview` with `FormData`, displays the returned PNG via an object URL, toggles `.layout.has-preview`, and shows errors inline.
+- `static/style.css` — neubrutalist styling; file inputs hidden behind `.custom-file-label`. At `min-width: 1280px`, `.layout` is a centered grid; adding `.has-preview` animates the main container left while the 440px preview panel slides in on the right. Below 1280px the preview stacks below the form (mobile/tablet unchanged).
 - `script.py` — standalone legacy CLI using PyPDF2 to substitute text ops inside a PDF (`-i input.pdf`, hardcoded `PDF`→`DOC`). Not imported by the app.
 - `test_app.py` — unittest suite using Flask test client (`python -m unittest test_app.py`).
 - `.github/workflows/tests.yml` — CI: Python 3.11, installs `requirements.txt`, runs `python -m unittest test_app.py -v` on pushes to `development`/`main` and pull requests.

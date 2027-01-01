@@ -123,6 +123,17 @@ class AppTests(unittest.TestCase):
         self.assertEqual(same_first.data, response.data)
         self.assertNotEqual(other_first.data, response.data)
 
+    def test_preview_handles_unicode_text_in_docx(self):
+        response = post_preview(
+            self.client,
+            make_docx(['Dear ,', 'It’s “quoted” — café Привет.']),
+            'José\n',
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.mimetype, 'image/png')
+        width, height = png_dimensions(response.data)
+        self.assertGreater(height, width)
+
     def test_preview_works_with_pdf_inplace_template(self):
         response = post_preview(
             self.client,
