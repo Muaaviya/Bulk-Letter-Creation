@@ -47,11 +47,13 @@ Open `http://127.0.0.1:5000/`. For debug reloader: `FLASK_DEBUG=1 python app.py`
 ## Output behavior
 - **PDF templates**: each recipient gets a copy of the original PDF pages with only the matched text replaced in place.
   - Placeholder mode replaces every occurrence (plus adjacent `,;:.!?` punctuation, redrawn after the name). `after_word` replaces the existing recipient token after the keyword if present (e.g. `Dear John,` → `Dear Asha,`), or inserts the name when no token exists (`Dear ,` → `Dear Asha,`).
-  - Matched text keeps its original position, size, and color; font family is mapped to a base-14 alias (Times/Helvetica/Courier, bold/italic detected). Font size shrinks if the new name would run into following text on the line.
+  - Matched text keeps its original position, size, color, bold/italic, and approximate font family (Times/Helvetica/Courier; MuPDF fallback families for other scripts). Font size shrinks if the new name would run into following text on the line.
+  - Latin-1 names use base-14 fonts; names in other scripts (Cyrillic, Greek, Chinese/Japanese/Korean, Arabic, Hebrew, Devanagari, Tamil, Thai, etc.) are shaped with MuPDF's built-in Noto/Droid fallback fonts and embedded subsetted. Mixed-direction bidi ordering and shaping are handled by MuPDF.
   - Images, vector graphics, page dimensions, and untouched text remain intact. Missing placeholder/word in a PDF template flashes an error and redirects.
-  - Base-14 fonts are latin-1-limited; custom font faces and rotated/complex text are not exactly reproduced. Placeholder/word matches must be within one line.
+  - Custom font faces are not reproduced exactly; rotated pages are not specially handled. Placeholder/word matches must be within one line.
+  - Rendering of complex scripts is correct, but copied/searched text for shaped scripts may return glyph forms or `(cid:...)` tokens (e.g. Arabic/Devanagari/Tamil/Thai); rare glyphs outside MuPDF's fallback fonts render blank.
 - **DOCX templates**: every recipient starts on a new PDF page; body text is re-flowed from extracted plain text (paragraphs joined by newlines) using built-in Arial 12, 10 mm line height, 20 mm margins, automatic page breaks. Original formatting is not preserved; if the keyword is absent, the unmodified letter text is rendered.
-- Text must be latin-1 representable (FPDF 1.7 core font limitation on DOCX path; PyMuPDF base-14 on PDF path).
+- DOCX-path text must be latin-1 representable (FPDF 1.7 core font limitation); PDF templates support Unicode names.
 
 ## Errors
 Invalid submissions flash a message and redirect back to the form (no 500 pages for expected errors):
@@ -68,7 +70,7 @@ Uploads and output are per-request temporary data; concurrent requests do not ov
 ```bash
 python -m unittest test_app.py
 ```
-Covers `after_word`, `replace_placeholder`, DOCX header/table extraction, in-place PDF layout/style/drawing preservation, multi-page/multi-recipient PDF copying, repeated placeholder replacement, long-name fitting, missing PDF word/placeholder errors, missing files, unsupported types, empty names, and missing word.
+Covers `after_word`, `replace_placeholder`, DOCX header/table extraction, in-place PDF layout/style/drawing preservation, multi-page/multi-recipient PDF copying, repeated placeholder replacement, long-name fitting, Unicode names and fallback fonts (Cyrillic, Greek, CJK, Arabic, Hebrew, Devanagari, Tamil, Thai), missing PDF word/placeholder errors, missing files, unsupported types, empty names, and missing word.
 
 GitHub Actions runs the suite on pushes to `development`/`main` and on pull requests (`.github/workflows/tests.yml`).
 
