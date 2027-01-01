@@ -103,6 +103,61 @@ class AppTests(unittest.TestCase):
         self.assertIn('Letterhead', page)
         self.assertIn('TableInfo', page)
 
+    def test_pdf_inplace_unicode_names_preserve_layout(self):
+        names = 'Иван\nΑλέξανδρος\n你好世界\nJosé\n'
+        template = make_layout_pdf()
+        tpl = fitz.open(stream=template.getvalue(), filetype='pdf')
+        tpl_body_bbox = find_span(tpl[0], 'Body text stays put.')['bbox']
+        expected_drawings = len(tpl[0].get_drawings())
+        response = post_letter(
+            self.client, template, names,
+            method='replace_placeholder', filename='letter.pdf',
+        )
+        self.assertEqual(response.status_code, 200)
+        with pdfplumber.open(io.BytesIO(response.data)) as pdf:
+            pages = [page.extract_text() or '' for page in pdf.pages]
+        self.assertEqual(len(pages), 4)
+        for text, name in zip(pages, ['Иван', 'Αλέξανδρος', '你好世界', 'José']):
+            self.assertIn(name, text)
+            self.assertIn('Body text stays put.', text)
+            self.assertNotIn('{name}', text)
+
+        out = fitz.open(stream=response.data, filetype='pdf')
+        self.assertEqual(len(out), 4)
+        for page in out:
+            self.assertEqual(page.rect, fitz.Rect(0, 0, 595, 842))
+            self.assertEqual(find_span(page, 'Body text stays put.')['bbox'], tpl_body_bbox)
+            self.assertEqual(len(page.get_drawings()), expected_drawings)
+        cyr_span = find_span(out[0], 'Иван')
+        self.assertAlmostEqual(cyr_span['size'], 14.0, places=1)
+        self.assertEqual(cyr_span['color'], 0xCC0000)
+        self.assertLess(len(response.data), 500_000)
+
+    def test_pdf_inplace_complex_scripts_use_fallback_fonts(self):
+        names = 'हिंदी\nسلام دنیا\nשלום\nதமிழ்\nสวัสดี\n'
+        response = post_letter(
+            self.client, make_layout_pdf(), names,
+            method='replace_placeholder', filename='letter.pdf',
+        )
+        self.assertEqual(response.status_code, 200)
+        out = fitz.open(stream=response.data, filetype='pdf')
+        self.assertEqual(len(out), 5)
+        expected_script_fonts = ['Devanagari', 'Arabic', 'Hebrew', 'Tamil', 'Thai']
+        for page, script_font in zip(out, expected_script_fonts):
+            self.assertIn('Body text stays put.', page.get_text('text', sort=True))
+            fonts = ' '.join(font[3] for font in page.get_fonts(full=True))
+            self.assertIn(script_font, fonts)
+
+    def test_pdf_inplace_after_word_unicode_name(self):
+        response = post_letter(
+            self.client, make_layout_pdf(text='Dear John,'), 'Иван\n',
+            method='after_word', word='Dear', filename='letter.pdf',
+        )
+        self.assertEqual(response.status_code, 200)
+        with pdfplumber.open(io.BytesIO(response.data)) as pdf:
+            text = pdf.pages[0].extract_text() or ''
+        self.assertEqual(text, 'Dear Иван,\nBody text stays put.')
+
     def test_pdf_letter_template(self):
         response = post_letter(
             self.client,

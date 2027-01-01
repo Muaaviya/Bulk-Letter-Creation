@@ -8,7 +8,7 @@ Flask web app that generates a bulk PDF of personalized copies of one letter. Op
 ## Stack / runtime
 - Python 3, Flask 3 (`requirements.txt`)
 - `python-docx` — DOCX text extraction (headers, paragraphs, tables, footers)
-- `PyMuPDF` (`fitz`) 1.24.11 — in-place PDF text redaction/replacement preserving page layout
+- `PyMuPDF` (`fitz`) 1.24.11 — in-place PDF text redaction/replacement preserving page layout; `insert_htmlbox` supplies Unicode shaping and built-in Noto/Droid fallback fonts for non-Latin names
 - `pdfplumber` — PDF text extraction (used by tests/legacy helper)
 - `fpdf` 1.7.2 — output PDF rendering for DOCX templates (Arial 12, 10 mm line height, 20 mm margins)
 - Deploy target: Vercel (`vercel.json` routes all paths to `app.py` with `@vercel/python`)
@@ -34,8 +34,9 @@ Flask web app that generates a bulk PDF of personalized copies of one letter. Op
 5. **PDF template path** (`generate_pdf_letters_in_place`): rejects PDFs with no extractable text. Per name, reopens the original PDF with PyMuPDF and:
    - `replace_placeholder`: finds all literal occurrences per line via `rawdict` char positions, redacts the placeholder (plus adjacent sentence punctuation), and redraws `name` + punctuation at the original origin using the matched span's size/color and a base-14 Times/Helvetica/Courier alias (bold/italic preserved). Font size shrinks to fit available width before following text.
    - `after_word`: case-insensitive word-boundary first match; replaces an existing token after the word up to `,`/`:` (redrawing punctuation after the name), or inserts the name after the word when no token exists (preserving existing spacing/punctuation).
+   - Latin-1 replacement text uses `insert_text` with base-14 aliases. Non-Latin-1 text (Cyrillic, Greek, CJK, Arabic, Hebrew, Indic, Thai, etc.) uses `insert_htmlbox` with CSS mapping the same family/weight/style/size/color; MuPDF shapes the text and supplies built-in Noto/Droid fallback fonts. Width is measured once in a scratch document so long names shrink to fit before following text.
    - Only matched text is redacted (`images=PDF_REDACT_IMAGE_NONE`, `graphics=PDF_REDACT_LINE_ART_NONE`), so images, vector graphics, page size, and untouched text stay in place. Missing placeholder/word raises `ValueError`.
-   - Each personalized copy's pages are appended to the output document with `insert_pdf`.
+   - Each personalized copy's pages are appended to the output document with `insert_pdf`. When Unicode HTML was used, pages are flattened with `clean_contents()` (so downstream extractors see the text), output fonts are subset with `subset_fonts()`, and bytes are saved deflated with garbage collection.
 6. Output bytes are sent as attachment `Personalized_Letters.pdf` from `BytesIO`.
 7. `(ValueError, ImportError)` from generation is flashed and redirected back to the form.
 
@@ -47,7 +48,8 @@ Flask web app that generates a bulk PDF of personalized copies of one letter. Op
 
 ## Constraints / known rough edges
 - DOCX output is plain paragraphs reflowed with `multi_cell`; original DOCX layout/styling is discarded.
-- PDF templates keep layout/graphics/images, but custom fonts are approximated by base-14 Times/Helvetica/Courier aliases (matching size/color/bold/italic), and base-14 encoding is latin-1-limited. Placeholder/word matches are single-line only; rotated pages and complex text shaping are not special-cased; scanned PDFs are rejected.
+- PDF templates keep layout/graphics/images, but custom fonts are approximated by base-14 Times/Helvetica/Courier aliases (matching size/color/bold/italic) for Latin-1 names and MuPDF built-in fallback families (Nimbus/Noto/Droid) for other scripts. Placeholder/word matches are single-line only; rotated pages are not special-cased; scanned PDFs are rejected.
+- Complex-script shaping is done by MuPDF's HTML layout; text extraction/search of shaped scripts may return glyph forms or `(cid:...)` tokens even though rendering is correct. Rare glyphs outside MuPDF's built-in fallback coverage render blank.
 - DOCX `after_word`: only the first occurrence is personalized; no match leaves text unchanged. PDF `after_word`: first match only, missing match now errors.
 - `script.py` is legacy and untouched by tests; its BT/ET line-based replacement only matches uncompressed single-command lines (fpdf output is unaffected).
 - DOCX table cells are appended after body paragraphs and merged cells may repeat text; headers/footers only included when defined (not inherited).

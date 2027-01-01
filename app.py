@@ -1,3 +1,4 @@
+import html
 import os
 import re
 import tempfile
@@ -81,6 +82,71 @@ _PDF_FONT_ALIASES = {
     'cour': {(False, False): 'cour', (True, False): 'cobo', (False, True): 'coit', (True, True): 'cobi'},
 }
 
+_PDF_CSS_FONTS = {
+    'helv': ('Helvetica, Arial, sans-serif', 'normal', 'normal'),
+    'hebo': ('Helvetica, Arial, sans-serif', 'bold', 'normal'),
+    'heit': ('Helvetica, Arial, sans-serif', 'normal', 'italic'),
+    'hebi': ('Helvetica, Arial, sans-serif', 'bold', 'italic'),
+    'tiro': ('"Times New Roman", Times, serif', 'normal', 'normal'),
+    'tibo': ('"Times New Roman", Times, serif', 'bold', 'normal'),
+    'tiit': ('"Times New Roman", Times, serif', 'normal', 'italic'),
+    'tibi': ('"Times New Roman", Times, serif', 'bold', 'italic'),
+    'cour': ('"Courier New", Courier, monospace', 'normal', 'normal'),
+    'cobo': ('"Courier New", Courier, monospace', 'bold', 'normal'),
+    'coit': ('"Courier New", Courier, monospace', 'normal', 'italic'),
+    'cobi': ('"Courier New", Courier, monospace', 'bold', 'italic'),
+}
+
+
+def _pdf_css(fontname, fontsize, color):
+    family, weight, style = _PDF_CSS_FONTS[fontname]
+    red, green, blue = (max(0, min(255, round(c * 255))) for c in color)
+    return (
+        f'body {{ margin: 0; padding: 0; line-height: 1; white-space: nowrap; '
+        f'font-family: {family}; font-size: {fontsize}pt; font-weight: {weight}; '
+        f'font-style: {style}; color: #{red:02x}{green:02x}{blue:02x}; }}'
+    )
+
+
+def _pdf_unicode_width(text, fontname, fontsize, color):
+    scratch = fitz.open()
+    try:
+        height = max(80.0, fontsize * 4)
+        page = scratch.new_page(width=6000, height=height)
+        spare_height, _ = page.insert_htmlbox(
+            fitz.Rect(10, 10, 5990, height - 10),
+            html.escape(text),
+            css=_pdf_css(fontname, fontsize, color),
+            scale_low=1,
+        )
+        if spare_height < 0:
+            return 0.0
+        spans = [
+            span
+            for block in page.get_text('dict').get('blocks', [])
+            for line in block.get('lines', [])
+            for span in line.get('spans', [])
+        ]
+        if not spans:
+            return 0.0
+        return max(span['bbox'][2] for span in spans) - min(span['bbox'][0] for span in spans)
+    finally:
+        scratch.close()
+
+
+def _pdf_fit_unicode_text(text, fontname, fontsize, color, max_width):
+    base_size = fontsize
+    leading_space = text.startswith(' ')
+    content = text.strip(' ')
+    space_width = fitz.get_text_length(' ', fontname=fontname, fontsize=base_size) if leading_space else 0.0
+    width = _pdf_unicode_width(content, fontname, base_size, color) if content else 0.0
+    needed = width + space_width
+    if needed > max_width and needed > 0:
+        fontsize = max(4.0, base_size * max_width / needed)
+        space_width *= fontsize / base_size
+    offset = space_width if leading_space else 0.0
+    return fontsize, offset, content
+
 
 def _pdf_char_lines(page):
     lines = []
@@ -152,16 +218,28 @@ def _pdf_fit_fontsize(text, fontname, fontsize, max_width):
 def _pdf_make_edit(page, chars, redact_range, origin, new_text, style_char, next_index):
     fontname, size, color = _pdf_style(style_char)
     max_width = _pdf_max_width(page, chars, next_index, origin[0])
-    fontsize = _pdf_fit_fontsize(new_text, fontname, size, max_width)
     redact_rect = _pdf_union_rect(chars[redact_range[0]:redact_range[1]]) if redact_range else None
-    return {
+    edit = {
         'redact': redact_rect,
         'origin': (origin[0], origin[1]),
         'text': new_text,
         'fontname': fontname,
-        'fontsize': fontsize,
+        'fontsize': size,
         'color': color,
+        'max_width': max_width,
+        'unicode_text': None,
+        'offset': 0.0,
     }
+    try:
+        new_text.encode('latin-1')
+    except UnicodeEncodeError:
+        fontsize, offset, content = _pdf_fit_unicode_text(new_text, fontname, size, color, max_width)
+        edit['fontsize'] = fontsize
+        edit['unicode_text'] = content
+        edit['offset'] = offset
+    else:
+        edit['fontsize'] = _pdf_fit_fontsize(new_text, fontname, size, max_width)
+    return edit
 
 
 def _pdf_placeholder_edits(page, placeholder, name):
@@ -233,7 +311,7 @@ def _pdf_after_word_edits(page, word, name):
 
 def _apply_pdf_page_edits(page, edits):
     if not edits:
-        return
+        return False
     for edit in edits:
         if edit['redact'] is not None:
             page.add_redact_annot(edit['redact'], fill=False)
@@ -242,11 +320,29 @@ def _apply_pdf_page_edits(page, edits):
         graphics=fitz.PDF_REDACT_LINE_ART_NONE,
         text=fitz.PDF_REDACT_TEXT_REMOVE,
     )
+    used_unicode = False
     for edit in edits:
-        page.insert_text(
-            edit['origin'], edit['text'],
-            fontname=edit['fontname'], fontsize=edit['fontsize'], color=edit['color'],
+        if edit['unicode_text'] is None:
+            page.insert_text(
+                edit['origin'], edit['text'],
+                fontname=edit['fontname'], fontsize=edit['fontsize'], color=edit['color'],
+            )
+            continue
+        used_unicode = True
+        fontsize = edit['fontsize']
+        baseline = edit['origin'][1]
+        x0 = edit['origin'][0] + edit['offset']
+        width = max(1.0, edit['max_width'] - edit['offset'])
+        rect = fitz.Rect(x0, baseline - fontsize * 0.8, x0 + width, baseline + fontsize * 1.2)
+        page.insert_htmlbox(
+            rect,
+            html.escape(edit['unicode_text']),
+            css=_pdf_css(edit['fontname'], fontsize, edit['color']),
+            scale_low=1,
         )
+    if used_unicode:
+        page.clean_contents()
+    return used_unicode
 
 
 def generate_pdf_letters_in_place(letter_path, names, personalize_method, word, placeholder):
@@ -259,6 +355,7 @@ def generate_pdf_letters_in_place(letter_path, names, personalize_method, word, 
 
     output = fitz.open()
     try:
+        used_unicode = False
         for name in names:
             doc = fitz.open(letter_path)
             try:
@@ -267,14 +364,14 @@ def generate_pdf_letters_in_place(letter_path, names, personalize_method, word, 
                     for page in doc:
                         edits = _pdf_placeholder_edits(page, placeholder, name)
                         count += len(edits)
-                        _apply_pdf_page_edits(page, edits)
+                        used_unicode = _apply_pdf_page_edits(page, edits) or used_unicode
                 elif personalize_method == 'after_word':
                     count = 0
                     for page in doc:
                         edits = _pdf_after_word_edits(page, word, name)
                         if edits:
                             count += len(edits)
-                            _apply_pdf_page_edits(page, edits)
+                            used_unicode = _apply_pdf_page_edits(page, edits) or used_unicode
                             break
                 else:
                     raise ValueError('Unsupported personalization method.')
@@ -285,6 +382,9 @@ def generate_pdf_letters_in_place(letter_path, names, personalize_method, word, 
                 output.insert_pdf(doc)
             finally:
                 doc.close()
+        if used_unicode:
+            output.subset_fonts()
+            return output.tobytes(garbage=4, deflate=True)
         return output.tobytes()
     finally:
         output.close()
