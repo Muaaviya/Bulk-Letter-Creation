@@ -9,9 +9,10 @@
 </head>
 
 <body>
-    <div class="container">
-        <h1>Letter Personalizer</h1>
-        <form method="post" enctype="multipart/form-data">
+    <div class="layout" id="layout">
+        <div class="container">
+            <h1>Letter Personalizer</h1>
+            <form method="post" enctype="multipart/form-data">
 
             <!-- File Inputs Side by Side -->
             <div class="file-inputs">
@@ -59,8 +60,11 @@
                 <input type="text" id="placeholder" name="placeholder" value="{name}" required>
             </div>
 
-            <!-- Submit Button -->
-            <button type="submit">Generate PDF</button>
+            <!-- Actions -->
+            <div class="actions">
+                <button type="button" id="preview-btn">Preview First Page</button>
+                <button type="submit">Generate PDF</button>
+            </div>
 
             <!-- Flash Messages -->
             {% with messages = get_flashed_messages() %}
@@ -72,7 +76,14 @@
             </ul>
             {% endif %}
             {% endwith %}
-        </form>
+            </form>
+        </div>
+
+        <aside id="preview" class="preview" aria-live="polite" hidden>
+            <h2>Preview — First Recipient, Page 1</h2>
+            <p id="preview-status" class="preview-status"></p>
+            <img id="preview-image" alt="Preview of the first personalized page" hidden>
+        </aside>
     </div>
 
     <script>
@@ -82,6 +93,52 @@
             document.getElementById('placeholder_input').style.display = method === 'replace_placeholder' ? '' : 'none';
         }
         window.onload = toggleInput;
+
+        (function () {
+            var form = document.querySelector('form');
+            var layout = document.getElementById('layout');
+            var previewBtn = document.getElementById('preview-btn');
+            var previewBox = document.getElementById('preview');
+            var previewImg = document.getElementById('preview-image');
+            var previewStatus = document.getElementById('preview-status');
+            var previewUrl = null;
+
+            previewBtn.addEventListener('click', async function () {
+                if (!form.reportValidity()) {
+                    return;
+                }
+                if (previewUrl) {
+                    URL.revokeObjectURL(previewUrl);
+                    previewUrl = null;
+                }
+                previewBox.hidden = false;
+                void previewBox.offsetWidth;
+                layout.classList.add('has-preview');
+                previewImg.hidden = true;
+                previewImg.removeAttribute('src');
+                previewStatus.textContent = 'Generating preview...';
+                previewBtn.disabled = true;
+                previewBtn.textContent = 'Previewing...';
+                try {
+                    var response = await fetch('/preview', { method: 'POST', body: new FormData(form) });
+                    if (!response.ok) {
+                        previewStatus.textContent = (await response.text()).trim() || 'Preview failed.';
+                        return;
+                    }
+                    var blob = await response.blob();
+                    previewUrl = URL.createObjectURL(blob);
+                    previewImg.src = previewUrl;
+                    previewImg.hidden = false;
+                    previewStatus.textContent = '';
+                    previewBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                } catch (error) {
+                    previewStatus.textContent = 'Preview failed. Please try again.';
+                } finally {
+                    previewBtn.disabled = false;
+                    previewBtn.textContent = 'Preview First Page';
+                }
+            });
+        })();
     </script>
 </body>
 
