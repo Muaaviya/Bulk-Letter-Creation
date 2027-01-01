@@ -69,6 +69,24 @@ def post_letter(client, letter, names, method='after_word', word='Dear', placeho
     )
 
 
+def post_preview(client, letter, names, method='after_word', word='Dear', placeholder='{name}', filename='letter.docx'):
+    return client.post(
+        '/preview',
+        data={
+            'letter': (letter, filename),
+            'names': (io.BytesIO(names.encode('utf-8')), 'names.txt'),
+            'personalize_method': method,
+            'word': word,
+            'placeholder': placeholder,
+        },
+        content_type='multipart/form-data',
+    )
+
+
+def png_dimensions(data):
+    return int.from_bytes(data[16:20], 'big'), int.from_bytes(data[20:24], 'big')
+
+
 class AppTests(unittest.TestCase):
     def setUp(self):
         app.config['TESTING'] = True
@@ -77,6 +95,89 @@ class AppTests(unittest.TestCase):
     def extract_pdf_text(self, response):
         with pdfplumber.open(io.BytesIO(response.data)) as pdf:
             return [page.extract_text() or '' for page in pdf.pages]
+
+    def test_preview_returns_first_recipient_first_page_png(self):
+        response = post_preview(
+            self.client,
+            make_docx(['Dear ,', 'Body text']),
+            'Asha\nRavi\n',
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.mimetype, 'image/png')
+        self.assertTrue(response.data.startswith(b'\x89PNG\r\n\x1a\n'))
+        width, height = png_dimensions(response.data)
+        self.assertGreater(width, 0)
+        self.assertGreater(height, width)
+        self.assertEqual(response.headers.get('Cache-Control'), 'no-store')
+
+        same_first = post_preview(
+            self.client,
+            make_docx(['Dear ,', 'Body text']),
+            'Asha\n',
+        )
+        other_first = post_preview(
+            self.client,
+            make_docx(['Dear ,', 'Body text']),
+            'Ravi\nAsha\n',
+        )
+        self.assertEqual(same_first.data, response.data)
+        self.assertNotEqual(other_first.data, response.data)
+
+    def test_preview_works_with_pdf_inplace_template(self):
+        response = post_preview(
+            self.client,
+            make_layout_pdf(),
+            'Иван\nAsha\n',
+            method='replace_placeholder',
+            filename='letter.pdf',
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.mimetype, 'image/png')
+        width, height = png_dimensions(response.data)
+        self.assertGreater(height, width)
+
+    def test_preview_errors_return_400(self):
+        missing = self.client.post(
+            '/preview',
+            data={'letter': (io.BytesIO(b''), ''), 'names': (io.BytesIO(b'Asha'), 'names.txt')},
+            content_type='multipart/form-data',
+        )
+        self.assertEqual(missing.status_code, 400)
+        self.assertIn(b'Both files are required!', missing.data)
+
+        empty_names = post_preview(self.client, make_docx(['Dear {name}']), '\n  \n',
+                                   method='replace_placeholder')
+        self.assertEqual(empty_names.status_code, 400)
+        self.assertIn(b'No names found in the names file.', empty_names.data)
+
+        bad_type = post_preview(
+            self.client, io.BytesIO(b'plain text'), 'Asha\n',
+            method='replace_placeholder', filename='letter.txt',
+        )
+        self.assertEqual(bad_type.status_code, 400)
+        self.assertIn(b'Unsupported file type', bad_type.data)
+
+        missing_placeholder = post_preview(
+            self.client, make_layout_pdf(text='No placeholder here'), 'Asha\n',
+            method='replace_placeholder', filename='letter.pdf',
+        )
+        self.assertEqual(missing_placeholder.status_code, 400)
+        self.assertIn(b'was not found in the PDF template', missing_placeholder.data)
+
+        missing_word = post_preview(
+            self.client, make_docx(['Dear ,']), 'Asha\n',
+            word='',
+        )
+        self.assertEqual(missing_word.status_code, 400)
+        self.assertIn(b'A word to insert after is required.', missing_word.data)
+
+    def test_index_includes_preview_controls(self):
+        response = self.client.get('/')
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'id="preview-btn"', response.data)
+        self.assertIn(b'id="preview-image"', response.data)
+        self.assertIn(b"fetch('/preview'", response.data)
+        self.assertIn(b'Preview First Page', response.data)
 
     def test_after_word_personalizes_each_page(self):
         response = post_letter(

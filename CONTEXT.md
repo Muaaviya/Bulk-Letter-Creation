@@ -15,8 +15,8 @@ Flask web app that generates a bulk PDF of personalized copies of one letter. Op
 - `.venv/` is local only, gitignored
 
 ## Files
-- `app.py` — only entrypoint. `index()` route (`GET`/`POST` `/`) handles upload and download. `extract_letter_text(letter_path)` extracts DOCX template text. `generate_letters(...)` reads/validates inputs and dispatches: `.pdf` templates go to `generate_pdf_letters_in_place(...)` (PyMuPDF text replacement on the original pages), `.docx` templates go through the plain-text FPDF reflow path.
-- `templates/index.html` — single form: two file inputs, radio for method (`after_word` default / `replace_placeholder`), conditional word/placeholder text inputs, flash messages.
+- `app.py` — only entrypoint. `index()` route (`GET`/`POST` `/`) handles upload and download. `preview()` route (`POST /preview`) returns a PNG of page 1 for the first recipient. `extract_letter_text(letter_path)` extracts DOCX template text. `generate_letters(...)` reads/validates inputs and dispatches: `.pdf` templates go to `generate_pdf_letters_in_place(...)` (PyMuPDF text replacement on the original pages), `.docx` templates go through the plain-text FPDF reflow path. `_read_first_name` reads the first non-empty name; `render_preview_png` renders page 0 with PyMuPDF at 120 dpi.
+- `templates/index.html` — single form: two file inputs, radio for method (`after_word` default / `replace_placeholder`), conditional word/placeholder text inputs, Preview First Page + Generate buttons, inline preview container, flash messages. Inline JS fetches `/preview` with `FormData`, displays the returned PNG via an object URL, and shows errors inline.
 - `static/style.css` — neubrutalist styling; file inputs hidden behind `.custom-file-label`.
 - `script.py` — standalone legacy CLI using PyPDF2 to substitute text ops inside a PDF (`-i input.pdf`, hardcoded `PDF`→`DOC`). Not imported by the app.
 - `test_app.py` — unittest suite using Flask test client (`python -m unittest test_app.py`).
@@ -39,6 +39,7 @@ Flask web app that generates a bulk PDF of personalized copies of one letter. Op
    - Each personalized copy's pages are appended to the output document with `insert_pdf`. When Unicode HTML was used, pages are flattened with `clean_contents()` (so downstream extractors see the text), output fonts are subset with `subset_fonts()`, and bytes are saved deflated with garbage collection.
 6. Output bytes are sent as attachment `Personalized_Letters.pdf` from `BytesIO`.
 7. `(ValueError, ImportError)` from generation is flashed and redirected back to the form.
+8. **Preview** (`POST /preview`): validates the same inputs, saves uploads to a temp dir, takes the first non-empty name into a temp one-name text file, runs `generate_letters` (so DOCX and PDF in-place paths match output), renders page 1 as PNG with PyMuPDF (`dpi=120`), and returns `image/png` with `Cache-Control: no-store`. Validation/generation errors return `400 text/plain` shown inline in the preview panel instead of flash/redirect.
 
 ## Configuration
 - `SECRET_KEY` env var sets Flask `secret_key`; otherwise a random per-process key is generated. Set it in production (`vercel env add SECRET_KEY production`) so flash sessions survive across instances/restarts.

@@ -38,7 +38,8 @@ Open `http://127.0.0.1:5000/`. For debug reloader: `FLASK_DEBUG=1 python app.py`
 3. **Personalization Method**
    - **Insert name after word** (default): text field `Word to insert after` (default `Dear`). Matches case-insensitively, first occurrence only, with or without a trailing `,` or `:`. If the word has no following punctuation the app appends `, `. Example: `Dear ,` with name `Asha` → `Dear Asha,`.
    - **Replace placeholder**: text field `Placeholder to replace` (default `{name}`). Literal, case-sensitive replacement of every occurrence.
-4. **Generate PDF** — downloads `Personalized_Letters.pdf`.
+4. **Preview First Page** — optional. Validates the form, renders the first recipient's first output page as a PNG in the page (no download), and shows generation errors inline. Useful for checking the keyword/placeholder and layout before generating all recipients.
+5. **Generate PDF** — downloads `Personalized_Letters.pdf`.
 
 ## Input handling
 - **DOCX**: section headers (when defined), body paragraphs, table cells (in document order after paragraphs), then section footers (when defined). Images and styling are ignored; output is reflowed plain text.
@@ -63,6 +64,7 @@ Invalid submissions flash a message and redirect back to the form (no 500 pages 
 - Unreadable names encoding / empty names file: `No names found in the names file.` (other `ValueError` text for decode errors)
 - Empty word or placeholder for the selected method: corresponding `... is required.` message
 - Missing word/placeholder in a PDF template: `The word "..." was not found in the PDF template.` / `The placeholder "..." was not found in the PDF template.`
+- Preview errors use the same messages but return HTTP 400 to the fetch request and are displayed in the preview panel.
 
 Uploads and output are per-request temporary data; concurrent requests do not overwrite each other's files. The resulting PDF is returned from memory.
 
@@ -70,7 +72,7 @@ Uploads and output are per-request temporary data; concurrent requests do not ov
 ```bash
 python -m unittest test_app.py
 ```
-Covers `after_word`, `replace_placeholder`, DOCX header/table extraction, in-place PDF layout/style/drawing preservation, multi-page/multi-recipient PDF copying, repeated placeholder replacement, long-name fitting, Unicode names and fallback fonts (Cyrillic, Greek, CJK, Arabic, Hebrew, Devanagari, Tamil, Thai), missing PDF word/placeholder errors, missing files, unsupported types, empty names, and missing word.
+Covers `after_word`, `replace_placeholder`, DOCX header/table extraction, in-place PDF layout/style/drawing preservation, multi-page/multi-recipient PDF copying, repeated placeholder replacement, long-name fitting, Unicode names and fallback fonts (Cyrillic, Greek, CJK, Arabic, Hebrew, Devanagari, Tamil, Thai), first-page preview PNG for first recipient/template types, preview validation errors, preview UI controls, missing PDF word/placeholder errors, missing files, unsupported types, empty names, and missing word.
 
 GitHub Actions runs the suite on pushes to `development`/`main` and on pull requests (`.github/workflows/tests.yml`).
 

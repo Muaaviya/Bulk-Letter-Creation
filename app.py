@@ -7,7 +7,7 @@ from io import BytesIO
 import fitz
 from docx import Document
 from fpdf import FPDF
-from flask import Flask, flash, redirect, render_template, request, send_file
+from flask import Flask, Response, flash, redirect, render_template, request, send_file
 from werkzeug.utils import secure_filename
 
 app = Flask(__name__)
@@ -42,6 +42,53 @@ def index():
             download_name='Personalized_Letters.pdf',
         )
     return render_template('index.html')
+
+
+def _read_first_name(names_path):
+    with open(names_path, 'r', encoding='utf-8') as f:
+        for line in f:
+            name = line.strip()
+            if name:
+                return name
+    raise ValueError('No names found in the names file.')
+
+
+def render_preview_png(pdf_bytes):
+    doc = fitz.open(stream=pdf_bytes, filetype='pdf')
+    try:
+        if len(doc) == 0:
+            raise ValueError('Generated PDF has no pages.')
+        return doc[0].get_pixmap(dpi=120, alpha=False).tobytes('png')
+    finally:
+        doc.close()
+
+
+@app.route('/preview', methods=['POST'])
+def preview():
+    letter_file = request.files.get('letter')
+    names_file = request.files.get('names')
+    personalize_method = request.form.get('personalize_method')
+    word = request.form.get('word')
+    placeholder = request.form.get('placeholder')
+    if not letter_file or not letter_file.filename or not names_file or not names_file.filename:
+        return Response('Both files are required!', status=400, mimetype='text/plain')
+    with tempfile.TemporaryDirectory() as tmpdir:
+        letter_path = os.path.join(tmpdir, secure_filename(letter_file.filename))
+        names_path = os.path.join(tmpdir, secure_filename(names_file.filename))
+        letter_file.save(letter_path)
+        names_file.save(names_path)
+        try:
+            first_name = _read_first_name(names_path)
+            preview_names_path = os.path.join(tmpdir, 'preview_names.txt')
+            with open(preview_names_path, 'w', encoding='utf-8') as f:
+                f.write(first_name)
+            pdf_bytes = generate_letters(letter_path, preview_names_path, personalize_method, word, placeholder)
+            png_bytes = render_preview_png(pdf_bytes)
+        except (ValueError, ImportError) as e:
+            return Response(str(e), status=400, mimetype='text/plain')
+    response = send_file(BytesIO(png_bytes), mimetype='image/png', max_age=0)
+    response.headers['Cache-Control'] = 'no-store'
+    return response
 
 
 def extract_letter_text(letter_path):

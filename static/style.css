@@ -137,7 +137,24 @@ input:focus {
     box-shadow: 3px 3px 0 var(--black);
 }
 
-/* Submit Button */
+/* Buttons */
+.actions {
+    display: flex;
+    gap: 16px;
+}
+
+.actions button {
+    flex: 1;
+}
+
+#preview-btn {
+    background: var(--blue);
+}
+
+button:disabled {
+    opacity: 0.7;
+    cursor: wait;
+}
 
 button {
     font-family: "Arial Black", "Helvetica Neue", sans-serif;
@@ -166,6 +183,45 @@ button:hover {
 button:active {
     transform: translate(2px, 2px);
     box-shadow: 2px 2px 0 #000;
+}
+
+/* Preview */
+.preview {
+    margin-top: 24px;
+    background: var(--white);
+    padding: 15px;
+    border: 3px solid var(--black);
+    border-radius: 8px;
+    box-shadow: 4px 4px 0 var(--black);
+}
+
+.preview[hidden] {
+    display: none;
+}
+
+.preview h2 {
+    margin: 0 0 10px;
+    font-size: 1rem;
+    text-transform: uppercase;
+    color: var(--black);
+}
+
+.preview-status {
+    margin: 0;
+    font-weight: bold;
+    color: var(--black);
+}
+
+.preview-status:empty {
+    display: none;
+}
+
+.preview img {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    border: 2px solid var(--black);
+    box-shadow: 3px 3px 0 var(--black);
 }
 
 /* Flash messages */
