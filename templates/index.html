@@ -50,6 +50,25 @@
                 </div>
             </div>
 
+            <!-- Output Format -->
+            <div class="box">
+                <label>Output Format:</label>
+                <div class="radio-group">
+                    <label>
+                        <input type="radio" name="output_format" value="pdf" checked>
+                        PDF (combined)
+                    </label>
+                    <label>
+                        <input type="radio" name="output_format" value="pdf_zip">
+                        PDF (individual files, ZIP)
+                    </label>
+                    <label>
+                        <input type="radio" name="output_format" value="docx">
+                        DOCX (preserves formatting, .docx templates only, zipped)
+                    </label>
+                </div>
+            </div>
+
             <!-- Word / Placeholder Inputs -->
             <div id="after_word_input" class="box">
                 <label for="word">Word to insert after (e.g., Dear):</label>
@@ -63,7 +82,7 @@
             <!-- Actions -->
             <div class="actions">
                 <button type="button" id="preview-btn">Preview First Page</button>
-                <button type="submit">Generate PDF</button>
+                <button type="submit">Generate</button>
             </div>
 
             <!-- Flash Messages -->
