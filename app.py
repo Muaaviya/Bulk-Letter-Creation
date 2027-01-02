@@ -6,6 +6,7 @@ import zipfile
 from io import BytesIO
 
 import fitz
+import uharfbuzz as hb
 from docx import Document
 from fpdf import FPDF, set_global
 from flask import Flask, Response, flash, redirect, render_template, request, send_file
@@ -302,6 +303,157 @@ def _pdf_fit_fontsize(text, fontname, fontsize, max_width):
     return size
 
 
+_SCRIPT_BLOCKS = (
+    (0x0600, 0x06FF, 'arab'), (0x0750, 0x077F, 'arab'), (0x08A0, 0x08FF, 'arab'),
+    (0xFB50, 0xFDFF, 'arab'), (0xFE70, 0xFEFF, 'arab'),
+    (0x0900, 0x097F, 'deva'), (0x0980, 0x09FF, 'beng'), (0x0A00, 0x0A7F, 'guru'),
+    (0x0A80, 0x0AFF, 'gujr'), (0x0B00, 0x0B7F, 'orya'), (0x0B80, 0x0BFF, 'taml'),
+    (0x0C00, 0x0C7F, 'telu'), (0x0C80, 0x0CFF, 'knda'), (0x0D00, 0x0D7F, 'mlym'),
+    (0x0D80, 0x0DFF, 'sinh'), (0x0E00, 0x0E7F, 'thai'), (0x0E80, 0x0EFF, 'lao'),
+    (0x1000, 0x109F, 'mymr'), (0x1780, 0x17FF, 'khmr'), (0x0590, 0x05FF, 'hebr'),
+    (0x4E00, 0x9FFF, 'hani'), (0x3040, 0x30FF, 'kana'), (0xAC00, 0xD7AF, 'hang'),
+)
+
+
+def _script_of(ch):
+    code = ord(ch)
+    for start, end, script in _SCRIPT_BLOCKS:
+        if start <= code <= end:
+            return script
+    return 'latn' if ch.isalnum() else None
+
+
+def _script_runs(text):
+    runs = []
+    start = 0
+    current = ''
+    script = None
+    for index, ch in enumerate(text):
+        char_script = _script_of(ch)
+        if char_script is None:
+            current += ch
+        elif script is None:
+            script = char_script
+            current += ch
+        elif char_script == script:
+            current += ch
+        else:
+            runs.append((start, current, script))
+            start = index
+            current = ch
+            script = char_script
+    if current:
+        runs.append((start, current, script))
+    return runs
+
+
+def _normalize_font_name(name):
+    return re.sub(r'[^a-z0-9]', '', (name or '').lower())
+
+
+def _build_tounicode_cmap(mapping):
+    lines = [
+        '/CIDInit /ProcSet findresource begin', '12 dict begin', 'begincmap',
+        '/CIDSystemInfo <</Registry(Adobe)/Ordering(UCS)/Supplement 0>> def',
+        '/CMapName /Adobe-Identity-UCS def', '/CMapType 2 def',
+        '1 begincodespacerange', '<0000> <FFFF>', 'endcodespacerange',
+    ]
+    items = sorted(mapping.items())
+    for i in range(0, len(items), 100):
+        chunk = items[i:i + 100]
+        lines.append(f'{len(chunk)} beginbfchar')
+        for gid, value in chunk:
+            lines.append(f'<{gid:04X}> <{value.encode("utf-16-be").hex().upper()}>')
+        lines.append('endbfchar')
+    lines += ['endcmap', 'CMapName currentdict /CMap defineresource pop', 'end', 'end']
+    return '\n'.join(lines).encode('ascii')
+
+
+def _distribute_cluster_text(cluster_text, gids):
+    chars = list(cluster_text)
+    if len(gids) == 1:
+        return {gids[0]: cluster_text}
+    result = {}
+    if len(chars) >= len(gids):
+        for i, gid in enumerate(gids):
+            result[gid] = ''.join(chars[i:]) if i == len(gids) - 1 else chars[i]
+    else:
+        for i, gid in enumerate(gids):
+            result[gid] = chars[i] if i < len(chars) else '\u200b'
+    return result
+
+
+def _font_glyph_mapping(font_bytes, text, trace_gids):
+    if not trace_gids:
+        return {}
+    face = hb.Face(font_bytes)
+    font = hb.Font(face)
+    mapping = {}
+    matched = False
+    cursor = 0
+    for _, run_text, _ in _script_runs(text):
+        buf = hb.Buffer()
+        buf.add_str(run_text)
+        buf.guess_segment_properties()
+        hb.shape(font, buf)
+        infos = list(buf.glyph_infos)
+        clusters = sorted({info.cluster for info in infos})
+        for ci, cluster in enumerate(clusters):
+            end = clusters[ci + 1] if ci + 1 < len(clusters) else len(run_text)
+            cluster_text = run_text[cluster:end]
+            gids = []
+            for info in infos:
+                if info.cluster == cluster and info.codepoint and info.codepoint not in gids:
+                    gids.append(info.codepoint)
+            if not gids:
+                continue
+            positioned = []
+            for gid in gids:
+                try:
+                    pos = trace_gids.index(gid, cursor)
+                except ValueError:
+                    continue
+                positioned.append((pos, gid))
+            if not positioned:
+                continue
+            matched = True
+            positioned.sort()
+            ordered_gids = [gid for _, gid in positioned]
+            cursor = positioned[-1][0] + 1
+            for gid, value in _distribute_cluster_text(cluster_text, ordered_gids).items():
+                if gid not in mapping:
+                    mapping[gid] = value
+    return mapping if matched else {}
+
+
+def _patch_unicode_tounicode(doc, page, text, new_font_xrefs, inserted_rects):
+    if not text or not new_font_xrefs:
+        return
+    trace = page.get_texttrace()
+    font_names = {}
+    for xref in new_font_xrefs:
+        info = doc.extract_font(xref)
+        if info[3]:
+            font_names[_normalize_font_name(info[0])] = (xref, info[3])
+    for xref, font_bytes in font_names.values():
+        trace_gids = []
+        for span in trace:
+            if _normalize_font_name(span.get('font')) not in font_names:
+                continue
+            for unicode_val, gid, origin, bbox in span.get('chars', ()):
+                char_rect = fitz.Rect(bbox) + (-1, -1, 1, 1)
+                if inserted_rects and not any(char_rect.intersects(rect) for rect in inserted_rects):
+                    continue
+                trace_gids.append(gid)
+        mapping = _font_glyph_mapping(font_bytes, text, trace_gids)
+        if not mapping:
+            continue
+        obj = doc.xref_object(xref, compressed=True)
+        match = re.search(r'/ToUnicode (\d+) 0 R', obj)
+        if match:
+            doc.update_stream(int(match.group(1)), _build_tounicode_cmap(mapping))
+
+
 def _pdf_make_edit(page, chars, redact_range, origin, new_text, style_char, next_index):
     fontname, size, color = _pdf_style(style_char)
     max_width = _pdf_max_width(page, chars, next_index, origin[0])
@@ -399,6 +551,7 @@ def _pdf_after_word_edits(page, word, name):
 def _apply_pdf_page_edits(page, edits):
     if not edits:
         return False
+    existing_fonts = {font[0] for font in page.get_fonts(full=True)}
     for edit in edits:
         if edit['redact'] is not None:
             page.add_redact_annot(edit['redact'], fill=False)
@@ -408,6 +561,8 @@ def _apply_pdf_page_edits(page, edits):
         text=fitz.PDF_REDACT_TEXT_REMOVE,
     )
     used_unicode = False
+    unicode_text = None
+    inserted_rects = []
     for edit in edits:
         if edit['unicode_text'] is None:
             page.insert_text(
@@ -416,11 +571,13 @@ def _apply_pdf_page_edits(page, edits):
             )
             continue
         used_unicode = True
+        unicode_text = edit['unicode_text'] if unicode_text is None else unicode_text
         fontsize = edit['fontsize']
         baseline = edit['origin'][1]
         x0 = edit['origin'][0] + edit['offset']
         width = max(1.0, edit['max_width'] - edit['offset'])
         rect = fitz.Rect(x0, baseline - fontsize * 0.8, x0 + width, baseline + fontsize * 1.2)
+        inserted_rects.append(rect + (-1, -1, 1, 1))
         page.insert_htmlbox(
             rect,
             html.escape(edit['unicode_text']),
@@ -428,6 +585,8 @@ def _apply_pdf_page_edits(page, edits):
             scale_low=1,
         )
     if used_unicode:
+        new_fonts = [font[0] for font in page.get_fonts(full=True) if font[0] not in existing_fonts]
+        _patch_unicode_tounicode(page.parent, page, unicode_text, new_fonts, inserted_rects)
         page.clean_contents()
     return used_unicode
 

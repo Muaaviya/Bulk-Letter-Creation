@@ -9,6 +9,7 @@ Flask web app that generates personalized copies of one letter for a list of rec
 - Python 3, Flask 3 (`requirements.txt`)
 - `python-docx` — DOCX text extraction (headers, paragraphs, tables, footers)
 - `PyMuPDF` (`fitz`) 1.24.11 — in-place PDF text redaction/replacement preserving page layout; `insert_htmlbox` supplies Unicode shaping and built-in Noto/Droid fallback fonts for non-Latin names
+- `uharfbuzz` 0.57.0 — re-shapes replacement text per script run to rebuild ToUnicode CMaps for complex-script fallback fonts
 - `pdfplumber` — PDF text extraction (used by tests/legacy helper)
 - `fpdf` 1.7.2 — output PDF rendering for DOCX templates (bundled DejaVu Sans 12 via `fonts/DejaVuSans.ttf`, 10 mm line height, 20 mm margins; `FPDF_CACHE_MODE=1`)
 - Deploy target: Vercel (`vercel.json` routes all paths to `app.py` with `@vercel/python`)
@@ -50,7 +51,7 @@ Flask web app that generates personalized copies of one letter for a list of rec
 ## Constraints / known rough edges
 - PDF output for DOCX templates is plain paragraphs reflowed with `multi_cell` (bundled DejaVu Sans); original DOCX layout/styling is discarded. DOCX output preserves formatting via run-level edits but ignores text inside hyperlinks/text boxes; merged table cells may be visited twice; each recipient is a separate file in the ZIP.
 - PDF templates keep layout/graphics/images, but custom fonts are approximated by base-14 Times/Helvetica/Courier aliases (matching size/color/bold/italic) for Latin-1 names and MuPDF built-in fallback families (Nimbus/Noto/Droid) for other scripts. Placeholder/word matches are single-line only; rotated pages are not special-cased; scanned PDFs are rejected.
-- Complex-script shaping is done by MuPDF's HTML layout; text extraction/search of shaped scripts may return glyph forms or `(cid:...)` tokens even though rendering is correct. Rare glyphs outside MuPDF's built-in fallback coverage render blank.
+- Complex-script shaping is done by MuPDF's HTML layout; `_patch_unicode_tounicode` then shapes the original text with HarfBuzz using each newly embedded fallback font, maps glyph IDs to original Unicode clusters in MuPDF trace order (distributing cluster chars across glyphs), and rewrites the font ToUnicode CMap so MuPDF copy/search returns logical text for Arabic/Indic/Tamil/Thai/Hebrew/CJK and mixed scripts. pdfplumber's default x-order sorting can still reorder RTL/pre-base marks, and decomposed clusters with more glyphs than codepoints (e.g. Thai `ำ`) append a zero-width space. Rare glyphs outside MuPDF fallback coverage render blank.
 - `after_word` replaces every occurrence of the selected keyword pattern, so if the keyword also appears in body text those occurrences are personalized too; operators should pick a distinctive salutation keyword.
 - PDF ZIP renders the full combined PDF in memory before splitting, so peak memory equals combined PDF + output ZIP; output size itself is not separately capped. At the 1000-name limit, DOCX ZIP generation creates 1000 Word documents sequentially.
 - Limits: total upload 10 MB (`MAX_CONTENT_LENGTH`, 413), recipients 1000 (`MAX_NAMES`), PDF template 5 MB (`MAX_PDF_BYTES`) and 50 pages (`MAX_PDF_PAGES`).

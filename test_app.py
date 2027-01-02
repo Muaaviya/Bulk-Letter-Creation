@@ -252,7 +252,9 @@ class AppTests(unittest.TestCase):
     def test_pdf_inplace_complex_scripts_use_fallback_fonts(self):
         names = 'हिंदी\nسلام دنیا\nשלום\nதமிழ்\nสวัสดี\n'
         response = post_letter(
-            self.client, make_layout_pdf(), names,
+            self.client,
+            make_layout_pdf(),
+            names,
             method='replace_placeholder', filename='letter.pdf',
         )
         self.assertEqual(response.status_code, 200)
@@ -263,6 +265,51 @@ class AppTests(unittest.TestCase):
             self.assertIn('Body text stays put.', page.get_text('text', sort=True))
             fonts = ' '.join(font[3] for font in page.get_fonts(full=True))
             self.assertIn(script_font, fonts)
+
+    def test_pdf_inplace_complex_scripts_extract_original_text(self):
+        names = ['سلام دنیا', 'हिंदी', 'தமிழ்', 'สวัสดี', 'שלום', 'Mr. سلام', 'ཀོ་ཁོ', 'తెలుగు']
+        response = post_letter(
+            self.client,
+            make_layout_pdf('Dear {name},'),
+            '\n'.join(names) + '\n',
+            method='replace_placeholder', filename='letter.pdf',
+        )
+        self.assertEqual(response.status_code, 200)
+        out = fitz.open(stream=response.data, filetype='pdf')
+        self.assertEqual(len(out), len(names))
+        for page, name in zip(out, names):
+            text = page.get_text('text')
+            self.assertIn(name, text)
+            self.assertNotIn('\ufffd', text)
+            self.assertNotIn('(cid:', text)
+            self.assertTrue(page.search_for(name), f'{name!r} not searchable')
+
+    def test_pdf_inplace_after_word_complex_script_extracts_exact(self):
+        response = post_letter(
+            self.client,
+            make_layout_pdf(text='Dear John,'),
+            'سلام دنیا\n',
+            word='Dear', filename='letter.pdf',
+        )
+        self.assertEqual(response.status_code, 200)
+        out = fitz.open(stream=response.data, filetype='pdf')
+        text = out[0].get_text('text')
+        self.assertIn('سلام دنیا', text)
+        self.assertTrue(out[0].search_for('سلام دنیا'))
+
+    def test_pdf_zip_preserves_complex_script_extraction(self):
+        response = post_letter(
+            self.client,
+            make_layout_pdf('Dear {name},'),
+            'سلام دنیا\nहिंदी\n',
+            method='replace_placeholder', filename='letter.pdf', output_format='pdf_zip',
+        )
+        self.assertEqual(response.status_code, 200)
+        archive = zipfile.ZipFile(io.BytesIO(response.data))
+        self.assertEqual(archive.namelist(), ['001_سلام دنیا.pdf', '002_हिंदी.pdf'])
+        for entry, name in zip(archive.namelist(), ['سلام دنیا', 'हिंदी']):
+            out = fitz.open(stream=archive.read(entry), filetype='pdf')
+            self.assertIn(name, out[0].get_text('text'))
 
     def test_pdf_inplace_after_word_unicode_name(self):
         response = post_letter(
